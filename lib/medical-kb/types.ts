@@ -92,8 +92,14 @@ export interface DiseaseDefinition {
 
 export interface MatchedDiseaseResult {
   disease: DiseaseDefinition;
-  /** Relative match score (bounded 15% to 98% to prevent false certainty) */
+  /** Calibrated evidence support label — never a fake diagnostic certainty */
+  supportLevel: "Strong Pattern Match" | "Moderate Clinical Support" | "Preliminary Overlap";
+  /** Combined ML + clinical overlap ranking score (0..100) for sorting only */
   matchScore: number;
+  /** Calibrated ML probability from LogisticRegression (0..1), if available */
+  calibratedMlProbability?: number;
+  /** Human-readable explanation of why the symptom combination aligns with this condition */
+  whyConsidered: string;
   matchedCoreSymptoms: string[];
   matchedAssociatedSymptoms: string[];
   /** Classic symptoms that the patient has NOT reported */
@@ -111,7 +117,31 @@ export interface EmergencyEvaluation {
   actionPlan: string;
 }
 
+export interface DynamicFollowUpQuestion {
+  id: string;
+  question: string;
+  reason: string;
+  /** Symptom ID this question helps clarify if answered "Yes" */
+  clarifiesSymptomId?: string;
+}
+
 export interface MultiSymptomDiagnosisReport {
+  detectedLanguage: string;
+  detectedLanguages: string[];
+  normalizedText: string;
+  fuzzyInterpretations: {
+    originalPhrase: string;
+    normalizedSymptomId: string;
+    normalizedLabel: string;
+    confidence: "high" | "uncertain";
+  }[];
+  uncertainInterpretations: {
+    originalPhrase: string;
+    normalizedSymptomId: string;
+    normalizedLabel: string;
+    confidence: "high" | "uncertain";
+  }[];
+  insufficientInformation: boolean;
   extractedSymptoms: {
     id: string;
     name: string;
@@ -128,6 +158,7 @@ export interface MultiSymptomDiagnosisReport {
     advice: string;
   }[];
   possibleConditions: MatchedDiseaseResult[];
+  followUpQuestions: DynamicFollowUpQuestion[];
   suggestedDepartment: string;
   alternativeDepartments: string[];
   explanation: string;
@@ -137,6 +168,7 @@ export interface MultiSymptomDiagnosisReport {
     totalSymptoms: number;
     icd11Standard: string;
     version: string;
+    modelVersion?: string;
     sources: MedicalSource[];
   };
 }

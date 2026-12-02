@@ -1,19 +1,26 @@
 /**
  * CarePulse — Clinical Intelligence & Differential Matching Engine
- * 
- * Provides evidence-based symptom extraction, emergency triage prioritization,
- * cancer warning sign detection, and multi-symptom differential condition ranking.
+ *
+ * Hybrid 6-Layer Pipeline:
+ * - Layer 1: Multilingual detection, transliteration & fuzzy spell-correction
+ * - Layer 2: Clinical symptom, negation, duration & severity extraction
+ * - Layer 3: WHO ICD-11 & MedlinePlus medical knowledge retrieval
+ * - Layer 4: Calibrated ML probability fusion + clinical reranking
+ * - Layer 5: Priority emergency triage & insufficient-information safety
+ * - Layer 6: Differential-aware specialty & doctor routing
  */
 import { GLOBAL_SYMPTOMS } from "./symptoms";
 import { GLOBAL_DISEASES } from "./diseases";
 import { KB_METADATA, MEDICAL_SOURCES } from "./sources";
+import { normalizeMultilingualInput } from "./multilingual";
 import {
-  SymptomDefinition,
-  DiseaseDefinition,
   MatchedDiseaseResult,
   EmergencyEvaluation,
+  DynamicFollowUpQuestion,
   MultiSymptomDiagnosisReport,
 } from "./types";
+
+const SYMPTOM_BY_ID = new Map(GLOBAL_SYMPTOMS.map((s) => [s.id, s]));
 
 const NEGATION_CUES = /\b(no|not|without|denies?|never|n't|don'?t have|do not have|does not have|no signs? of|free of|absent)\b/i;
 const CLAUSE_SPLIT = /[,;.!\n]|\band\b|\balong with\b|\bwith\b|\bbut\b|\balso\b|\bas well as\b|\bplus\b|-{2,}/i;
@@ -24,7 +31,6 @@ const SEVERITY_WORDS: [RegExp, "mild" | "moderate" | "severe"][] = [
   [/mild|slight|a little|manageable|2\/10|1\/10|3\/10|4\/10/, "mild"],
 ];
 
-/** Emergency combination rules evaluated before any routine condition ranking */
 interface EmergencyRule {
   symptomIds: string[];
   minHits: number;
@@ -35,7 +41,7 @@ const EMERGENCY_RULES: EmergencyRule[] = [
   {
     symptomIds: ["chest-pain", "chest-pain-radiating"],
     minHits: 1,
-    reason: "Acute retrosternal chest discomfort radiating to arm/jaw is a high-risk sign of acute myocardial infarction.",
+    reason: "Acute retrosternal chest discomfort or pain radiating to arm/jaw is a high-risk sign of acute myocardial infarction.",
   },
   {
     symptomIds: ["chest-pain", "shortness-of-breath"],
@@ -82,11 +88,13 @@ const EMERGENCY_RULES: EmergencyRule[] = [
     minHits: 1,
     reason: "Hemoptysis (coughing up blood) warrants immediate clinical investigation to rule out pulmonary embolism or active hemorrhage.",
   },
+  {
+    symptomIds: ["blood-in-stool"],
+    minHits: 1,
+    reason: "Active gastrointestinal bleeding (blood in stool or black tarry stools) requires urgent clinical assessment.",
+  },
 ];
 
-/**
- * Normalizes free text input and structured chip arrays into recognized symptoms.
- */
 export function extractSymptoms(
   transcript: string,
   explicitChips?: string[]
@@ -100,7 +108,9 @@ export function extractSymptoms(
     severity?: "mild" | "moderate" | "severe";
   }[];
   negated: string[];
+  multilingual: ReturnType<typeof normalizeMultilingualInput>;
 } {
+  const multilingual = normalizeMultilingualInput(transcript || "");
   const extracted: {
     id: string;
     name: string;
@@ -111,7 +121,7 @@ export function extractSymptoms(
   }[] = [];
   const negated: string[] = [];
 
-  const raw = (transcript || "").trim();
+  const raw = multilingual.normalizedEnglishText;
   const sentences = raw.split(/[.!?;\n]+/).map((s) => s.trim()).filter(Boolean);
   const clauses: string[] = [];
   for (const sentence of sentences) {
@@ -121,14 +131,13 @@ export function extractSymptoms(
     }
   }
 
-  // 1. Scan free text clauses
   for (const clause of clauses) {
+    const isNeg = NEGATION_CUES.test(clause);
+    const durationMatch = clause.match(DURATION_RE);
+    const severityMatch = SEVERITY_WORDS.find(([re]) => re.test(clause));
+
     for (const sym of GLOBAL_SYMPTOMS) {
       if (sym.regexPattern.test(clause)) {
-        const isNeg = NEGATION_CUES.test(clause);
-        const durationMatch = clause.match(DURATION_RE);
-        const severityMatch = SEVERITY_WORDS.find(([re]) => re.test(clause));
-
         if (isNeg) {
           if (!negated.includes(sym.id)) negated.push(sym.id);
         } else {
@@ -143,17 +152,16 @@ export function extractSymptoms(
             });
           }
         }
-        break;
       }
     }
   }
 
-  // 2. Also register any explicit symptom chips passed from the UI
   if (Array.isArray(explicitChips)) {
     for (const chip of explicitChips) {
       const trimmed = chip.trim().toLowerCase();
       for (const sym of GLOBAL_SYMPTOMS) {
         const matchesName =
+          sym.id === trimmed ||
           sym.patientFriendlyName.toLowerCase().includes(trimmed) ||
           trimmed.includes(sym.patientFriendlyName.toLowerCase()) ||
           sym.standardMedicalName.toLowerCase().includes(trimmed) ||
@@ -174,12 +182,9 @@ export function extractSymptoms(
     }
   }
 
-  return { extracted, negated };
+  return { extracted, negated, multilingual };
 }
 
-/**
- * Evaluates priority emergency triage rules before differential condition matching.
- */
 export function evaluateEmergencyTriage(positiveSymptomIds: string[]): EmergencyEvaluation {
   const positiveSet = new Set(positiveSymptomIds);
   const reasons: string[] = [];
@@ -197,13 +202,10 @@ export function evaluateEmergencyTriage(positiveSymptomIds: string[]): Emergency
     reasons,
     actionPlan: isEmergency
       ? "CRITICAL WARNING: Call 112 (Emergency Services) immediately or proceed to the nearest Emergency Center. Do not wait for a routine appointment."
-      : "No acute emergency indicators identified. Proceeding with routine differential clinical decision support.",
+      : "No acute emergency indicators identified. Note that this tool cannot rule out an emergency; seek immediate care if symptoms worsen.",
   };
 }
 
-/**
- * Scans positive symptoms for cancer warning signs and returns specialized guidance.
- */
 export function detectCancerWarningFlags(positiveSymptomIds: string[]): {
   symptomId: string;
   warningName: string;
@@ -217,7 +219,8 @@ export function detectCancerWarningFlags(positiveSymptomIds: string[]): {
       flags.push({
         symptomId: sym.id,
         warningName: sym.patientFriendlyName,
-        advice: `This is a clinically recognized warning sign that warrants comprehensive examination, diagnostic imaging, and tissue evaluation. Symptoms alone can neither confirm nor rule out cancer.`,
+        advice:
+          "This is a clinically recognized warning sign that warrants comprehensive examination, diagnostic imaging, and tissue evaluation. Symptoms alone can neither confirm nor rule out cancer.",
       });
     }
   }
@@ -225,144 +228,257 @@ export function detectCancerWarningFlags(positiveSymptomIds: string[]): {
   return flags;
 }
 
-/**
- * Matches extracted positive symptoms against the multi-specialty clinical disease knowledge base.
- */
-export function matchDiseases(positiveSymptomIds: string[]): MatchedDiseaseResult[] {
+export function matchDiseases(
+  positiveSymptomIds: string[],
+  negatedSymptomIds: string[] = [],
+  mlProbabilities?: Record<string, number>
+): MatchedDiseaseResult[] {
   if (!positiveSymptomIds || positiveSymptomIds.length === 0) return [];
 
   const positiveSet = new Set(positiveSymptomIds);
+  const negatedSet = new Set(negatedSymptomIds);
   const results: MatchedDiseaseResult[] = [];
 
   for (const disease of GLOBAL_DISEASES) {
     const matchedCore = disease.coreSymptoms.filter((s) => positiveSet.has(s));
     const matchedAssociated = disease.associatedSymptoms.filter((s) => positiveSet.has(s));
-
     const totalMatchedCount = matchedCore.length + matchedAssociated.length;
     if (totalMatchedCount === 0) continue;
 
-    // Core symptoms carry double weight in clinical pattern matching
+    const negatedCoreCount = disease.coreSymptoms.filter((s) => negatedSet.has(s)).length;
+
     const weightedMatched = matchedCore.length * 2.0 + matchedAssociated.length * 1.0;
     const weightedDiseaseTotal = disease.coreSymptoms.length * 2.0 + disease.associatedSymptoms.length * 1.0;
     const weightedPatientTotal = positiveSymptomIds.length * 1.5;
 
-    // Harmonic overlap (F1)
     const precision = weightedMatched / weightedPatientTotal;
     const recall = weightedMatched / weightedDiseaseTotal;
-    const f1 = (2 * precision * recall) / (precision + recall);
+    const kbF1 = (2 * precision * recall) / (precision + recall);
 
-    // Score bounded between 15% and 98% (never claiming 100% false certainty)
-    const matchScore = Math.min(98, Math.max(15, Math.round(f1 * 100)));
-
-    // Classic symptoms missing from patient presentation
+    const mlProb = mlProbabilities?.[disease.id];
+    const rawHybrid = mlProb !== undefined ? 0.60 * kbF1 + 0.40 * Math.min(1, mlProb * 2.2) : kbF1;
     const missingClassic = disease.coreSymptoms.filter((s) => !positiveSet.has(s));
+    const emergencyPenalty = disease.urgency === "emergency" && missingClassic.length > 0 ? 0.72 : 1.0;
+    const penalized = Math.max(0.05, rawHybrid * emergencyPenalty - negatedCoreCount * 0.15);
+    const matchScore = Math.min(95, Math.max(15, Math.round(penalized * 100)));
 
-    // Active cancer warning signs
-    const activeCancerWarnings = (disease.cancerWarningSigns || []).filter(() =>
-      disease.category === "Oncology"
+    const supportLevel: MatchedDiseaseResult["supportLevel"] =
+      matchedCore.length >= 2 && matchScore >= 60
+        ? "Strong Pattern Match"
+        : totalMatchedCount >= 2 || matchScore >= 40
+          ? "Moderate Clinical Support"
+          : "Preliminary Overlap";
+    const matchedLabels = [...matchedCore, ...matchedAssociated].map(
+      (id) => SYMPTOM_BY_ID.get(id)?.patientFriendlyName ?? id
     );
 
-    let clinicalRecommendation = disease.nextSteps;
-    let cancerSafetyDisclaimer: string | undefined = undefined;
+    const whyConsidered =
+      matchedLabels.length >= 2
+        ? `Considered because your combination of ${matchedLabels.join(", ")} aligns with the clinical presentation of ${disease.name}.`
+        : `Considered as a preliminary possibility based on ${matchedLabels[0]}; additional clinical context is needed.`;
 
+    const activeCancerWarnings = disease.category === "Oncology" ? (disease.cancerWarningSigns ?? []) : [];
+
+    let cancerSafetyDisclaimer: string | undefined;
     if (disease.category === "Oncology") {
       cancerSafetyDisclaimer =
-        "IMPORTANT ONCOLOGY NOTICE: Symptoms alone can neither confirm nor reliably exclude cancer. A definitive diagnosis requires physical examination, specialized imaging (e.g. CT/MRI/Mammography), and histological tissue biopsy by an Oncologist.";
+        "IMPORTANT ONCOLOGY NOTICE: Symptoms alone can neither confirm nor reliably exclude cancer. Definitive diagnosis requires physical examination, imaging, and tissue biopsy by an Oncologist.";
     }
 
     results.push({
       disease,
+      supportLevel,
       matchScore,
+      calibratedMlProbability: mlProb !== undefined ? Number(mlProb.toFixed(4)) : undefined,
+      whyConsidered,
       matchedCoreSymptoms: matchedCore,
       matchedAssociatedSymptoms: matchedAssociated,
       missingClassicSymptoms: missingClassic,
       activeCancerWarnings,
       urgency: disease.urgency,
-      clinicalRecommendation,
+      clinicalRecommendation: disease.nextSteps,
       cancerSafetyDisclaimer,
     });
   }
 
-  // Sort by match score descending, then by matched core symptoms
   results.sort(
     (a, b) =>
       b.matchScore - a.matchScore ||
       b.matchedCoreSymptoms.length - a.matchedCoreSymptoms.length
   );
 
-  // If patient reported >= 2 symptoms, prioritize conditions matching >= 2 symptoms
   if (positiveSymptomIds.length >= 2) {
     const multiMatch = results.filter(
       (r) => r.matchedCoreSymptoms.length + r.matchedAssociatedSymptoms.length >= 2
     );
     if (multiMatch.length > 0) {
-      return multiMatch.slice(0, 5);
+      return multiMatch.slice(0, 3);
     }
   }
 
-  return results.slice(0, 4);
+  return results.slice(0, 2);
 }
 
-/**
- * Top-level multi-symptom clinical intelligence assessment runner.
- */
+export function buildDynamicFollowUps(
+  extracted: MultiSymptomDiagnosisReport["extractedSymptoms"],
+  possibleConditions: MatchedDiseaseResult[],
+  isEmergency: boolean
+): DynamicFollowUpQuestion[] {
+  if (isEmergency) return [];
+
+  const questions: DynamicFollowUpQuestion[] = [];
+  const hasDuration = extracted.some((e) => Boolean(e.duration));
+  const hasSeverity = extracted.some((e) => Boolean(e.severity));
+  const presentIds = new Set(extracted.map((e) => e.id));
+
+  const candidateMissingIds = new Set<string>();
+  for (const cond of possibleConditions.slice(0, 2)) {
+    for (const missingId of cond.missingClassicSymptoms) {
+      if (!presentIds.has(missingId)) {
+        candidateMissingIds.add(missingId);
+      }
+    }
+  }
+
+  for (const missingId of Array.from(candidateMissingIds).slice(0, 2)) {
+    const sym = SYMPTOM_BY_ID.get(missingId);
+    if (!sym) continue;
+    questions.push({
+      id: `clarify-${missingId}`,
+      question: `Are you also experiencing ${sym.patientFriendlyName.toLowerCase()}?`,
+      reason: `Helps distinguish between ${possibleConditions
+        .slice(0, 2)
+        .map((c) => c.disease.name)
+        .join(" and ")}.`,
+      clarifiesSymptomId: missingId,
+    });
+  }
+
+  if (!hasDuration) {
+    questions.push({
+      id: "duration",
+      question: "How many days or hours have you had these symptoms?",
+      reason: "Duration helps separate acute infections from chronic conditions.",
+    });
+  }
+
+  if (!hasSeverity) {
+    questions.push({
+      id: "severity",
+      question: "Is the discomfort mild, moderate, or severe?",
+      reason: "Severity guides how urgently you should be seen.",
+    });
+  }
+
+  return questions.slice(0, 3);
+}
+
 export function runSymptomIntelligence(
   transcript: string,
-  explicitChips?: string[]
+  explicitChips?: string[],
+  options?: {
+    mlProbabilities?: Record<string, number>;
+    modelVersion?: string;
+    negatedSymptomIds?: string[];
+  }
 ): MultiSymptomDiagnosisReport {
-  const { extracted, negated } = extractSymptoms(transcript, explicitChips);
-  const positiveSymptomIds = extracted.filter((e) => !e.negated).map((e) => e.id);
+  const { extracted, negated, multilingual } = extractSymptoms(transcript, explicitChips);
+  const extraNegated = options?.negatedSymptomIds ?? [];
+  const allNegated = Array.from(new Set([...negated, ...extraNegated]));
+  const negatedSet = new Set(allNegated);
 
-  // 1. Emergency Evaluation first
+  const filteredExtracted = extracted.filter((e) => !negatedSet.has(e.id));
+  const positiveSymptomIds = filteredExtracted.filter((e) => !e.negated).map((e) => e.id);
+
   const emergencyEvaluation = evaluateEmergencyTriage(positiveSymptomIds);
-
-  // 2. Cancer Warning Sign Detection
   const cancerWarningFlagsDetected = detectCancerWarningFlags(positiveSymptomIds);
+  const possibleConditions = matchDiseases(
+    positiveSymptomIds,
+    allNegated,
+    options?.mlProbabilities
+  );
 
-  // 3. Differential Disease Matching
-  const possibleConditions = matchDiseases(positiveSymptomIds);
+  const insufficientInformation =
+    !emergencyEvaluation.isEmergency &&
+    (positiveSymptomIds.length === 0 ||
+      (positiveSymptomIds.length === 1 && possibleConditions.length === 0));
 
-  // 4. Department & Specialist Recommendation
+  const followUpQuestions = buildDynamicFollowUps(
+    filteredExtracted,
+    possibleConditions,
+    emergencyEvaluation.isEmergency
+  );
+
   let suggestedDepartment = "General Medicine";
   const altDeptSet = new Set<string>();
 
   if (emergencyEvaluation.isEmergency) {
     suggestedDepartment = "Emergency Center";
   } else if (possibleConditions.length > 0) {
-    const topCondition = possibleConditions[0];
-    suggestedDepartment = topCondition.disease.department;
-
-    for (const res of possibleConditions.slice(1)) {
-      if (res.disease.department !== suggestedDepartment && res.disease.department !== "Emergency Center") {
+    const firstRoutineDept = possibleConditions.find((c) => c.disease.department !== "Emergency Center")?.disease.department;
+    suggestedDepartment = firstRoutineDept ?? "General Medicine";
+    for (const res of possibleConditions) {
+      if (
+        res.disease.department !== suggestedDepartment &&
+        res.disease.department !== "Emergency Center"
+      ) {
         altDeptSet.add(res.disease.department);
       }
     }
   }
+  const alternativeDepartments = Array.from(altDeptSet).slice(0, 2);
 
-  const alternativeDepartments = Array.from(altDeptSet).slice(0, 3);
-
-  // 5. Clinical Summary
   let explanation = "";
   if (emergencyEvaluation.isEmergency) {
     explanation = `Emergency warning identified: ${emergencyEvaluation.reasons.join(" ")} Please call 112 or visit the nearest Emergency Center immediately.`;
+  } else if (insufficientInformation) {
+    explanation =
+      positiveSymptomIds.length === 0
+        ? "We could not recognize specific medical symptoms from your description. Please describe how you feel in plain words or answer the clarifying questions."
+        : "Only one general symptom was identified. More context (duration, severity, or accompanying symptoms) is needed for a reliable differential.";
   } else if (cancerWarningFlagsDetected.length > 0) {
-    explanation = `Recognized potential warning sign(s) detected: ${cancerWarningFlagsDetected.map((f) => f.warningName).join(", ")}. While these are often caused by benign conditions, formal specialist evaluation is strongly recommended.`;
+    explanation = `Recognized warning sign(s) detected: ${cancerWarningFlagsDetected.map((w) => w.warningName).join(", ")}. While often caused by benign conditions, prompt clinical evaluation is recommended.`;
   } else if (possibleConditions.length > 0) {
-    const top = possibleConditions[0];
-    explanation = `Based on your combination of symptoms, the primary clinical correlation is ${top.disease.name} (${top.matchScore}% correlation). Recommended department: ${suggestedDepartment}.`;
+    const deptSpan =
+      alternativeDepartments.length > 0
+        ? ` Because the top possibilities span ${[suggestedDepartment, ...alternativeDepartments].join(" and ")}, ${suggestedDepartment} is recommended first.`
+        : ` Recommended specialty: ${suggestedDepartment}.`;
+    explanation = `Evaluated ${positiveSymptomIds.length} combined symptom(s) together.${deptSpan}`;
   } else {
-    explanation = `No specific pattern from our clinical knowledge base matched this exact combination of symptoms. Many medical conditions share non-specific symptoms. A General Physician consultation is recommended.`;
+    explanation =
+      "Your combination of symptoms did not strongly match a single pattern in our knowledge base. A General Medicine physician can evaluate these symptoms in person.";
   }
 
   const disclaimer =
-    "This clinical intelligence tool provides preliminary decision support based on WHO ICD-11 terminology and MedlinePlus references. It is NOT a confirmed medical diagnosis and cannot replace an in-person physical examination and diagnostic evaluation by a licensed physician.";
+    "This preliminary assessment is AI-assisted clinical decision support grounded in WHO ICD-11 terminology and MedlinePlus references. It is NOT a confirmed medical diagnosis and cannot rule out an emergency. A qualified clinician must conduct an in-person examination to confirm any diagnosis.";
 
   return {
-    extractedSymptoms: extracted,
-    negatedSymptoms: negated,
+    detectedLanguage: multilingual.detectedLanguage,
+    detectedLanguages: multilingual.detectedLanguages,
+    normalizedText: multilingual.normalizedEnglishText,
+    fuzzyInterpretations: multilingual.fuzzyInterpretations.map(
+      ({ originalPhrase, normalizedSymptomId, normalizedLabel, confidence }) => ({
+        originalPhrase,
+        normalizedSymptomId,
+        normalizedLabel,
+        confidence,
+      })
+    ),
+    uncertainInterpretations: multilingual.uncertainInterpretations.map(
+      ({ originalPhrase, normalizedSymptomId, normalizedLabel, confidence }) => ({
+        originalPhrase,
+        normalizedSymptomId,
+        normalizedLabel,
+        confidence,
+      })
+    ),
+    insufficientInformation,
+    extractedSymptoms: filteredExtracted,
+    negatedSymptoms: allNegated,
     emergencyEvaluation,
     cancerWarningFlagsDetected,
     possibleConditions,
+    followUpQuestions,
     suggestedDepartment,
     alternativeDepartments,
     explanation,
@@ -372,6 +488,7 @@ export function runSymptomIntelligence(
       totalSymptoms: GLOBAL_SYMPTOMS.length,
       icd11Standard: KB_METADATA.icd11Release,
       version: KB_METADATA.version,
+      modelVersion: options?.modelVersion,
       sources: Object.values(MEDICAL_SOURCES),
     },
   };

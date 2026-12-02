@@ -1,19 +1,20 @@
 /**
  * CarePulse — Comprehensive Multi-Symptom Diagnostic Intelligence System
  *
- * Integrates the Global Medical Knowledge Base (WHO ICD-11 & MedlinePlus),
- * normalized symptom extraction, emergency triage prioritization,
- * oncology red-flag safety screening, and hospital specialist routing.
- *
- * It provides decision support, never claims a definitive diagnosis,
- * and always emphasizes professional clinician evaluation.
+ * Orchestrates:
+ * 1. Multilingual NLP + fuzzy spell-correction (`lib/medical-kb/multilingual.ts`)
+ * 2. Trained Multi-Symptom ML Model (`ml/disease_model.json` via `lib/nlp/disease-model.ts`)
+ * 3. WHO ICD-11 & MedlinePlus Clinical Knowledge Reranking (`lib/medical-kb/matcher.ts`)
+ * 4. Emergency Priority Triage & Specialist Routing (`lib/nlp/symptoms.ts` + CarePulse DB)
  */
 import { routeSymptoms } from "./symptoms";
-import { runSymptomIntelligence } from "../medical-kb";
+import { getDiseaseModel, predictDiseaseProbabilities } from "./disease-model";
+import { extractSymptoms, runSymptomIntelligence } from "../medical-kb";
 
-export const ANALYSIS_VERSION = "carepulse-global-icd11-v4";
+export const ANALYSIS_VERSION = "carepulse-multilingual-ml-v5";
 
 export interface ExtractedSymptom {
+  id?: string;
   name: string;
   text: string;
   negated: boolean;
@@ -29,8 +30,11 @@ export interface MatchedCondition {
   department: string;
   specialty?: string;
   urgency: "emergency" | "urgent" | "routine";
+  supportLevel?: "Strong Pattern Match" | "Moderate Clinical Support" | "Preliminary Overlap";
   description: string;
+  whyConsidered?: string;
   matchScore: number;
+  calibratedMlProbability?: number;
   matchedSymptoms: string[];
   otherSymptoms: string[];
   missingClassicSymptoms?: string[];
@@ -38,15 +42,27 @@ export interface MatchedCondition {
   nextSteps: string;
   cancerSafetyDisclaimer?: string;
   requiresBiopsyOrImaging?: boolean;
+  sources?: string[];
 }
 
 export interface FollowUpQuestion {
   id: string;
   question: string;
   reason: string;
+  clarifiesSymptomId?: string;
 }
 
 export interface MultiSymptomAnalysis {
+  detectedLanguage?: string;
+  detectedLanguages?: string[];
+  normalizedText?: string;
+  uncertainInterpretations?: {
+    originalPhrase: string;
+    normalizedSymptomId: string;
+    normalizedLabel: string;
+    confidence: "high" | "uncertain";
+  }[];
+  insufficientInformation?: boolean;
   symptoms: ExtractedSymptom[];
   negated: string[];
   duration?: string;
@@ -64,52 +80,42 @@ export interface MultiSymptomAnalysis {
     totalSymptoms: number;
     icd11Standard: string;
     version: string;
+    modelVersion?: string;
   };
   version: string;
 }
 
-const FOLLOW_UPS: {
-  id: string;
-  question: string;
-  reason: string;
-  when: (s: ExtractedSymptom[], a: { duration?: string; severity?: ExtractedSymptom["severity"] }) => string | null;
-}[] = [
-  {
-    id: "duration",
-    question: "How long have you been experiencing these symptoms?",
-    reason: "Symptom duration helps determine disease acuity and urgency.",
-    when: (_s, a) => (a.duration ? null : "missing"),
-  },
-  {
-    id: "severity",
-    question: "How severe is the most troublesome symptom (mild, moderate, or severe)?",
-    reason: "Assessing intensity helps guide appropriate triage level.",
-    when: (_s, a) => (a.severity ? null : "missing"),
-  },
-  {
-    id: "chest-spread",
-    question: "Does any chest discomfort radiate to your neck, jaw, back, or left arm?",
-    reason: "Discomfort radiation distinguishes acute coronary events from musculoskeletal pain.",
-    when: (s) => (s.some((x) => x.name.toLowerCase().includes("chest") && !x.negated) ? "missing" : null),
-  },
-  {
-    id: "weight-loss",
-    question: "Have you experienced any unintentional weight loss or night sweats recently?",
-    reason: "Constitutional symptoms help screen for underlying chronic or systemic conditions.",
-    when: (_s) => "missing",
-  },
-];
-
-/**
- * Main multi-symptom analysis orchestrator
- */
-export function analyzeSymptoms(input: string, explicitSymptoms?: string[]): MultiSymptomAnalysis {
+export function analyzeSymptoms(
+  input: string,
+  explicitSymptoms?: string[],
+  negatedSymptomIds?: string[]
+): MultiSymptomAnalysis {
   const raw = (input || "").trim();
 
-  // Run the clinical intelligence system (WHO ICD-11 & MedlinePlus knowledge base)
-  const report = runSymptomIntelligence(raw, explicitSymptoms);
+  // Pre-extract positive symptom IDs so we can query the trained ML model
+  const preExtract = extractSymptoms(raw, explicitSymptoms);
+  const negSet = new Set([...preExtract.negated, ...(negatedSymptomIds ?? [])]);
+  const posIds = preExtract.extracted
+    .filter((e) => !e.negated && !negSet.has(e.id))
+    .map((e) => e.id);
+
+  // Layer 4: Run trained LogisticRegression model (`ml/disease_model.json`)
+  const modelArtifact = getDiseaseModel();
+  const mlPredictions = predictDiseaseProbabilities(posIds);
+  const mlProbMap: Record<string, number> = {};
+  for (const p of mlPredictions) {
+    mlProbMap[p.diseaseId] = p.probability;
+  }
+
+  // Run full 6-layer clinical intelligence pipeline
+  const report = runSymptomIntelligence(raw, explicitSymptoms, {
+    mlProbabilities: mlProbMap,
+    modelVersion: modelArtifact?.version,
+    negatedSymptomIds,
+  });
 
   const symptoms: ExtractedSymptom[] = report.extractedSymptoms.map((e) => ({
+    id: e.id,
     name: e.name,
     text: e.text,
     negated: e.negated,
@@ -120,13 +126,11 @@ export function analyzeSymptoms(input: string, explicitSymptoms?: string[]): Mul
   const positiveSymptoms = symptoms.filter((s) => !s.negated);
   const positiveNames = positiveSymptoms.map((s) => s.name);
 
-  // Strongest reported duration and severity
   const allDurations = symptoms.map((s) => s.duration).filter(Boolean) as string[];
   const duration = allDurations[allDurations.length - 1];
   const severities = symptoms.map((s) => s.severity).filter(Boolean) as ExtractedSymptom["severity"][];
   const severity = severities.includes("severe") ? "severe" : severities.includes("moderate") ? "moderate" : severities[0];
 
-  // Map matched conditions
   const possibleConditions: MatchedCondition[] = report.possibleConditions.map((res) => ({
     id: res.disease.id,
     name: res.disease.name,
@@ -135,8 +139,11 @@ export function analyzeSymptoms(input: string, explicitSymptoms?: string[]): Mul
     department: res.disease.department,
     specialty: res.disease.specialty,
     urgency: res.urgency,
+    supportLevel: res.supportLevel,
     description: res.disease.description,
+    whyConsidered: res.whyConsidered,
     matchScore: res.matchScore,
+    calibratedMlProbability: res.calibratedMlProbability,
     matchedSymptoms: res.matchedCoreSymptoms.concat(res.matchedAssociatedSymptoms),
     otherSymptoms: res.disease.associatedSymptoms.slice(0, 4),
     missingClassicSymptoms: res.missingClassicSymptoms,
@@ -144,9 +151,9 @@ export function analyzeSymptoms(input: string, explicitSymptoms?: string[]): Mul
     nextSteps: res.clinicalRecommendation,
     cancerSafetyDisclaimer: res.cancerSafetyDisclaimer,
     requiresBiopsyOrImaging: res.disease.requiresBiopsyOrImaging,
+    sources: res.disease.sources.map((s) => s.name),
   }));
 
-  // Emergency & Triage determination
   let urgency: MultiSymptomAnalysis["urgency"] = "routine";
   let urgencyReason = "No immediate emergency indicators found.";
   let suggestedDepartment = report.suggestedDepartment;
@@ -157,21 +164,29 @@ export function analyzeSymptoms(input: string, explicitSymptoms?: string[]): Mul
     suggestedDepartment = "Emergency Center";
   } else if (report.cancerWarningFlagsDetected.length > 0) {
     urgency = "urgent";
-    urgencyReason = `Potential cancer-related warning sign(s) detected: ${report.cancerWarningFlagsDetected.map((w) => w.warningName).join(", ")}. Prompt diagnostic evaluation is advised.`;
-  } else if (possibleConditions.length > 0 && possibleConditions[0].urgency === "urgent" && (possibleConditions[0].matchScore >= 50 || positiveSymptoms.length >= 3)) {
+    urgencyReason = `Potential warning sign(s) detected: ${report.cancerWarningFlagsDetected.map((w) => w.warningName).join(", ")}. Prompt diagnostic evaluation is advised.`;
+  } else if (
+    possibleConditions.length > 0 &&
+    possibleConditions[0].urgency === "urgent" &&
+    (possibleConditions[0].matchScore >= 50 || positiveSymptoms.length >= 3)
+  ) {
     urgency = "urgent";
-    urgencyReason = `Symptom pattern correlates with ${possibleConditions[0].name}; clinical evaluation is advised.`;
+    urgencyReason = `Symptom pattern aligns with ${possibleConditions[0].name}; prompt clinical evaluation is advised.`;
   }
 
-  // Backup router integration for specialty mapping
-  const routing = routeSymptoms(raw || positiveNames.join(", ") || "checkup");
-  if (suggestedDepartment === "General Medicine" && routing.confidence > 0.45 && routing.department !== "Emergency Center" && routing.department !== "__EMERGENCY__") {
-    if (possibleConditions.length === 0 || possibleConditions[0].matchScore < 40) {
-      suggestedDepartment = routing.department;
-    }
+  // Backup department router on normalized English text (skip if insufficient info)
+  const routing = routeSymptoms(report.normalizedText || positiveNames.join(", ") || "checkup");
+  if (
+    !report.insufficientInformation &&
+    suggestedDepartment === "General Medicine" &&
+    routing.confidence > 0.45 &&
+    routing.department !== "Emergency Center" &&
+    routing.department !== "__EMERGENCY__" &&
+    (possibleConditions.length === 0 || possibleConditions[0].matchScore < 40)
+  ) {
+    suggestedDepartment = routing.department;
   }
 
-  // Alternative specialties
   const altSet = new Set<string>(report.alternativeDepartments);
   if (routing.alternatives) {
     for (const a of routing.alternatives) {
@@ -180,13 +195,11 @@ export function analyzeSymptoms(input: string, explicitSymptoms?: string[]): Mul
       }
     }
   }
-  const alternativeDepartments = Array.from(altSet).slice(0, 3);
+  const alternativeDepartments = Array.from(altSet).slice(0, 2);
 
   // Pediatric rule
-  const CHILD_RE = /\b(child|children|kid|baby|infant|toddler|newborn|son|daughter|year old|years old|month old)\b/i;
-  let childNote = false;
+  const CHILD_RE = /\b(child|children|kid|baby|infant|toddler|newborn|son|daughter|year old|years old|month old|baccha|magu)\b/i;
   if (urgency === "routine" && CHILD_RE.test(raw)) {
-    childNote = true;
     if (suggestedDepartment !== "Pediatrics") {
       const pedIdx = alternativeDepartments.indexOf("Pediatrics");
       if (pedIdx >= 0) alternativeDepartments.splice(pedIdx, 1);
@@ -195,33 +208,12 @@ export function analyzeSymptoms(input: string, explicitSymptoms?: string[]): Mul
     }
   }
 
-  // Clinical explanation
-  const explanation =
-    urgency === "emergency"
-      ? `${urgencyReason} Seek emergency medical care immediately — call 112 or proceed to the nearest emergency room.`
-      : childNote && suggestedDepartment === "Pediatrics"
-        ? `A pediatric patient was described, so ${suggestedDepartment} is recommended.`
-        : report.cancerWarningFlagsDetected.length > 0
-          ? `Warning sign(s) noted: ${report.cancerWarningFlagsDetected.map((w) => w.warningName).join(", ")}. Recommended specialty: ${suggestedDepartment}. Note that formal clinical exam, imaging, or pathology are needed for accurate assessment.`
-          : possibleConditions.length > 0 && possibleConditions[0].matchScore >= 50
-            ? `Symptom pattern closely correlates with ${possibleConditions[0].name} (${possibleConditions[0].matchScore}% overlap). Recommended specialty: ${suggestedDepartment}.`
-            : `Based on your reported symptoms, ${suggestedDepartment} is recommended for comprehensive clinical evaluation.`;
-
-  // Follow-up questions (emitted only if not emergency)
-  const followUpQuestions: FollowUpQuestion[] =
-    urgency === "emergency"
-      ? []
-      : FOLLOW_UPS.map((f) => ({
-          id: f.id,
-          question: f.question,
-          reason: f.reason,
-          answer: f.when(symptoms, { duration, severity }) === null ? "present" : "missing",
-        }))
-          .filter((f) => f.answer === "missing")
-          .slice(0, 3)
-          .map(({ id, question, reason }) => ({ id, question, reason }));
-
   return {
+    detectedLanguage: report.detectedLanguage,
+    detectedLanguages: report.detectedLanguages,
+    normalizedText: report.normalizedText,
+    uncertainInterpretations: report.uncertainInterpretations,
+    insufficientInformation: report.insufficientInformation,
     symptoms,
     negated: report.negatedSymptoms,
     duration,
@@ -232,18 +224,18 @@ export function analyzeSymptoms(input: string, explicitSymptoms?: string[]): Mul
     alternativeDepartments,
     possibleConditions,
     cancerWarningsDetected: report.cancerWarningFlagsDetected,
-    followUpQuestions,
-    explanation,
+    followUpQuestions: report.followUpQuestions,
+    explanation: report.explanation,
     kbMetadata: {
       totalDiseases: report.kbMetadata.totalDiseases,
       totalSymptoms: report.kbMetadata.totalSymptoms,
       icd11Standard: report.kbMetadata.icd11Standard,
       version: report.kbMetadata.version,
+      modelVersion: report.kbMetadata.modelVersion,
     },
     version: ANALYSIS_VERSION,
   };
 }
 
-/** Plain-language medical disclaimer shown with every assessment. */
 export const ANALYSIS_DISCLAIMER =
-  "This preliminary assessment is AI-assisted clinical decision support grounded in WHO ICD-11 terminology and MedlinePlus references. It is NOT a confirmed medical diagnosis and cannot replace an in-person physical examination, laboratory testing, imaging, or tissue biopsy by a licensed physician.";
+  "This preliminary assessment is AI-assisted clinical decision support grounded in WHO ICD-11 terminology and MedlinePlus references. It is NOT a confirmed medical diagnosis and cannot rule out an emergency. A qualified clinician must conduct an in-person examination to confirm any diagnosis.";

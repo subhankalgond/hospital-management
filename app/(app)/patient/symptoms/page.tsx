@@ -11,11 +11,13 @@ import {
   RotateCcw,
   ClipboardEdit,
   Check,
+  X,
   Activity,
   ArrowRight,
   ShieldAlert,
   Info,
   BookOpen,
+  Globe,
 } from "lucide-react";
 import { useStore } from "@/lib/store";
 import {
@@ -38,7 +40,9 @@ export interface MatchedConditionUI {
   department: string;
   specialty?: string;
   urgency: "emergency" | "urgent" | "routine";
+  supportLevel?: "Strong Pattern Match" | "Moderate Clinical Support" | "Preliminary Overlap";
   description: string;
+  whyConsidered?: string;
   matchScore: number;
   matchedSymptoms: string[];
   otherSymptoms: string[];
@@ -47,6 +51,7 @@ export interface MatchedConditionUI {
   nextSteps: string;
   cancerSafetyDisclaimer?: string;
   requiresBiopsyOrImaging?: boolean;
+  sources?: string[];
 }
 
 export interface AvailableDoctorUI {
@@ -63,23 +68,39 @@ export interface AvailableDoctorUI {
 interface AnalysisResult {
   id: string;
   analysis: {
+    detectedLanguage?: string;
+    detectedLanguages?: string[];
+    normalizedText?: string;
+    uncertainInterpretations?: {
+      originalPhrase: string;
+      normalizedSymptomId: string;
+      normalizedLabel: string;
+      confidence: "high" | "uncertain";
+    }[];
+    insufficientInformation?: boolean;
     urgency: "emergency" | "urgent" | "routine";
     urgencyReason: string;
     suggestedDepartment: string;
     alternativeDepartments: string[];
     possibleConditions?: MatchedConditionUI[];
     cancerWarningsDetected?: { symptomId: string; warningName: string; advice: string }[];
-    symptoms: { name: string; negated: boolean; text: string }[];
+    symptoms: { id?: string; name: string; negated: boolean; text: string; duration?: string }[];
     negated: string[];
     duration?: string;
     severity?: string;
-    followUpQuestions: { id: string; question: string; reason: string }[];
+    followUpQuestions: {
+      id: string;
+      question: string;
+      reason: string;
+      clarifiesSymptomId?: string;
+    }[];
     explanation: string;
     kbMetadata?: {
       totalDiseases: number;
       totalSymptoms: number;
       icd11Standard: string;
       version: string;
+      modelVersion?: string;
     };
     version: string;
   };
@@ -95,6 +116,33 @@ interface AnalysisResult {
   availableDoctors?: AvailableDoctorUI[];
   disclaimer: string;
 }
+
+const LANGUAGE_DISPLAY: Record<string, string> = {
+  en: "English",
+  hi: "Hindi / Hinglish",
+  kn: "Kannada / Kanglish",
+  ur: "Urdu",
+  ar: "Arabic",
+  ta: "Tamil",
+  te: "Telugu",
+  ml: "Malayalam",
+  mr: "Marathi",
+  bn: "Bengali",
+  mixed: "Multilingual / Code-Mixed",
+};
+
+const SPEECH_LANG_OPTIONS = [
+  { code: "en-US", label: "Auto / English (India/US)" },
+  { code: "hi-IN", label: "हिन्दी (Hindi)" },
+  { code: "kn-IN", label: "ಕನ್ನಡ (Kannada)" },
+  { code: "ur-IN", label: "اردو (Urdu)" },
+  { code: "ar-SA", label: "العربية (Arabic)" },
+  { code: "ta-IN", label: "தமிழ் (Tamil)" },
+  { code: "te-IN", label: "తెలుగు (Telugu)" },
+  { code: "ml-IN", label: "മലയാളം (Malayalam)" },
+  { code: "mr-IN", label: "मराठी (Marathi)" },
+  { code: "bn-IN", label: "বাংলা (Bengali)" },
+];
 
 /* ─────────────── speech recognition hook ─────────────── */
 
@@ -126,11 +174,13 @@ function getRecognition(): SpeechRecognitionLike | null {
 /* ─────────────── main page ─────────────── */
 
 export default function SymptomCheckPage() {
-  const session = useStore((s) => s.session);
   const doctors = useStore((s) => s.doctors);
   const toast = useStore((s) => s.toast);
 
   const [text, setText] = React.useState("");
+  const [confirmedExtraSymptoms, setConfirmedExtraSymptoms] = React.useState<string[]>([]);
+  const [removedSymptomIds, setRemovedSymptomIds] = React.useState<string[]>([]);
+  const [followUpNote, setFollowUpNote] = React.useState("");
   const [listening, setListening] = React.useState(false);
   const [speechError, setSpeechError] = React.useState<string | null>(null);
   const [supported, setSupported] = React.useState(true);
@@ -180,7 +230,6 @@ export default function SymptomCheckPage() {
     setSpeechError(null);
     setResult(null);
 
-    // Stop any existing recognition instance cleanly
     if (recRef.current) {
       try {
         recRef.current.abort();
@@ -188,7 +237,6 @@ export default function SymptomCheckPage() {
       recRef.current = null;
     }
 
-    // Explicitly request browser microphone permission via getUserMedia
     if (typeof navigator !== "undefined" && navigator.mediaDevices?.getUserMedia) {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -196,12 +244,12 @@ export default function SymptomCheckPage() {
       } catch (micErr: unknown) {
         const errName = (micErr as { name?: string })?.name;
         if (errName === "NotAllowedError" || errName === "PermissionDeniedError") {
-          setSpeechError("Microphone permission was denied. Please click the lock or settings icon in your browser address bar to allow microphone access.");
+          setSpeechError("Microphone permission was denied. Please allow microphone access in your browser address bar.");
           setListening(false);
           isListeningRef.current = false;
           return;
         } else if (errName === "NotFoundError" || errName === "DevicesNotFoundError") {
-          setSpeechError("No microphone hardware was detected on your computer. Please connect a microphone or use keyboard typing.");
+          setSpeechError("No microphone hardware was detected. Please connect a microphone or type your symptoms.");
           setListening(false);
           isListeningRef.current = false;
           return;
@@ -238,16 +286,13 @@ export default function SymptomCheckPage() {
     };
 
     rec.onerror = (e) => {
-      if (e.error === "no-speech") {
-        // Harmless pause while user is thinking; keep listening
-        return;
-      }
+      if (e.error === "no-speech") return;
       if (e.error === "not-allowed" || e.error === "service-not-allowed") {
         setSpeechError("Microphone access is blocked. Please allow microphone permissions in your browser address bar.");
         isListeningRef.current = false;
         setListening(false);
       } else if (e.error === "network") {
-        setSpeechError("Voice recognition network service is temporarily unavailable. You can type your symptoms or select chips below.");
+        setSpeechError("Voice recognition network service is temporarily unavailable. You can type your symptoms instead.");
         isListeningRef.current = false;
         setListening(false);
       } else if (e.error !== "aborted") {
@@ -285,28 +330,41 @@ export default function SymptomCheckPage() {
   function reset() {
     baseRef.current = "";
     setText("");
+    setConfirmedExtraSymptoms([]);
+    setRemovedSymptomIds([]);
+    setFollowUpNote("");
     setResult(null);
     setSpeechError(null);
     setEditedAfter(false);
     stopRecognition();
   }
 
-  async function submit() {
-    const trimmedText = text.trim();
-    if (trimmedText.length < 3) {
+  async function runAssessment(
+    transcriptOverride?: string,
+    extraAdd?: string[],
+    extraNeg?: string[]
+  ) {
+    const activeTranscript = (transcriptOverride ?? text).trim();
+    const activeExtra = extraAdd ?? confirmedExtraSymptoms;
+    const activeNeg = extraNeg ?? removedSymptomIds;
+
+    if (activeTranscript.length < 2 && activeExtra.length === 0) {
       toast({
         title: "Please describe your symptoms first.",
         variant: "destructive",
       });
       return;
     }
+
     setBusy(true);
     try {
       const res = await fetch("/api/symptom-assessments", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          transcript: trimmedText,
+          transcript: activeTranscript,
+          symptoms: activeExtra,
+          negatedSymptoms: activeNeg,
           inputMode,
         }),
       });
@@ -326,14 +384,49 @@ export default function SymptomCheckPage() {
     setBusy(false);
   }
 
+  function handleRemoveDetectedSymptom(symptomId?: string) {
+    if (!symptomId) return;
+    const nextNeg = Array.from(new Set([...removedSymptomIds, symptomId]));
+    const nextPos = confirmedExtraSymptoms.filter((id) => id !== symptomId);
+    setRemovedSymptomIds(nextNeg);
+    setConfirmedExtraSymptoms(nextPos);
+    void runAssessment(text, nextPos, nextNeg);
+  }
+
+  function handleConfirmSymptom(symptomId: string) {
+    const nextPos = Array.from(new Set([...confirmedExtraSymptoms, symptomId]));
+    const nextNeg = removedSymptomIds.filter((id) => id !== symptomId);
+    setConfirmedExtraSymptoms(nextPos);
+    setRemovedSymptomIds(nextNeg);
+    void runAssessment(text, nextPos, nextNeg);
+  }
+
+  function handleFollowUpAnswer(clarifiesSymptomId: string | undefined, isYes: boolean) {
+    if (!clarifiesSymptomId) return;
+    if (isYes) {
+      handleConfirmSymptom(clarifiesSymptomId);
+    } else {
+      handleRemoveDetectedSymptom(clarifiesSymptomId);
+    }
+  }
+
+  function handleAddFollowUpText() {
+    const extra = followUpNote.trim();
+    if (!extra) return;
+    const updated = `${text.trim()}, ${extra}`.replace(/^,\s*/, "");
+    setText(updated);
+    setFollowUpNote("");
+    void runAssessment(updated, confirmedExtraSymptoms, removedSymptomIds);
+  }
+
   const r = result;
 
   return (
     <>
       <PageHeader
-        kicker="WHO ICD-11 & MedlinePlus Aligned"
-        title="Multi-Symptom Disease & Clinical Intelligence System"
-        description="Select or describe any combination of symptoms across oncology, cardiology, neurology, infectious disease, and rare conditions for comprehensive differential decision support."
+        kicker="WHO ICD-11 & MedlinePlus Aligned · Multilingual AI"
+        title="Multi-Symptom Clinical Decision Support"
+        description="Describe your symptoms naturally in English, Hindi, Kannada, Urdu, Arabic, Tamil, Telugu, Malayalam, Marathi, or Bengali — even with typos or mixed languages."
       />
 
       {/* classification standard notice */}
@@ -342,10 +435,10 @@ export default function SymptomCheckPage() {
           <BookOpen className="mt-0.5 size-4 shrink-0 text-info" />
           <div className="space-y-1 text-muted-foreground">
             <p className="font-semibold text-foreground">
-              WHO ICD-11 International Medical Terminology & MedlinePlus Standard
+              Multilingual Clinical Intelligence (WHO ICD-11 & MedlinePlus Reference)
             </p>
             <p>
-              This intelligence system cross-references patient presentations against structured WHO ICD-11 disease classifications, NCCN oncology red-flag protocols, and MedlinePlus clinical evidence. All outputs represent informational decision support and require formal in-person clinician confirmation.
+              Evaluates all reported symptoms together using multilingual NLP, spelling normalization, a trained multi-symptom differential model, and clinical safety rules. This is decision support, not a medical diagnosis.
             </p>
           </div>
         </CardContent>
@@ -354,7 +447,7 @@ export default function SymptomCheckPage() {
       {/* ══════════ RESULTS VIEW ══════════ */}
       {r && (
         <div className="mb-8 space-y-6">
-          {/* Emergency Alert Banner */}
+          {/* Emergency Alert Banner (Priority 1) */}
           {r.analysis.urgency === "emergency" && (
             <Card className="border-2 border-destructive bg-destructive/10 shadow-lg">
               <CardContent className="space-y-3 p-6">
@@ -372,7 +465,7 @@ export default function SymptomCheckPage() {
                     href="tel:112"
                     className="inline-flex items-center gap-2 rounded bg-destructive px-5 py-2.5 text-sm font-semibold uppercase tracking-wider text-destructive-foreground shadow hover:bg-destructive/90 transition-colors"
                   >
-                    <PhoneCall className="size-4" /> Call 112 (Emergency Services)
+                    <PhoneCall className="size-4" /> Call 112 (India Emergency)
                   </a>
                   <p className="text-xs font-semibold text-destructive">
                     Do not wait for a routine appointment. Proceed immediately to the nearest Emergency Center.
@@ -389,12 +482,9 @@ export default function SymptomCheckPage() {
                 <div className="flex items-center gap-2.5 text-amber-900 dark:text-amber-200">
                   <ShieldAlert className="size-5 shrink-0 text-amber-600 dark:text-amber-400" />
                   <h4 className="font-bold uppercase tracking-wider text-sm">
-                    Clinical Oncology Red-Flag Screening Alert
+                    Clinical Warning Sign Screening Alert
                   </h4>
                 </div>
-                <p className="text-xs text-foreground/90 leading-relaxed">
-                  The following recognized clinical warning sign(s) were identified in your presentation:
-                </p>
                 <div className="flex flex-wrap gap-2">
                   {r.analysis.cancerWarningsDetected.map((w) => (
                     <Badge
@@ -406,12 +496,109 @@ export default function SymptomCheckPage() {
                   ))}
                 </div>
                 <div className="rounded border border-amber-500/30 bg-background/80 p-3 text-xs leading-relaxed text-muted-foreground">
-                  <span className="font-semibold text-foreground">Essential Cancer Safety Information: </span>
-                  Symptoms alone can <span className="font-semibold">NEVER confirm or rule out cancer</span>. Many warning signs stem from common, non-cancerous conditions. However, timely evaluation by an Oncologist or Specialist involving physical examination, diagnostic imaging (e.g., CT, MRI, Ultrasound, Mammography), and histological tissue biopsy is required for accurate medical diagnosis.
+                  <span className="font-semibold text-foreground">Important Clinical Safety Notice: </span>
+                  Symptoms alone can <span className="font-semibold">never confirm or rule out cancer</span>. Many warning signs are caused by benign conditions, but timely examination, imaging, or biopsy by a specialist is advised.
                 </div>
               </CardContent>
             </Card>
           )}
+
+          {/* Detected Symptoms & Patient Confirmation / Correction Bar */}
+          <Card>
+            <CardHeader className="pb-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <CardTitle className="text-sm font-semibold flex items-center gap-2">
+                  <Globe className="size-4 text-primary" />
+                  <span>Detected Symptoms (Click × to remove if misunderstood)</span>
+                </CardTitle>
+                {r.analysis.detectedLanguage && (
+                  <Badge variant="outline" className="text-xs">
+                    Language: {LANGUAGE_DISPLAY[r.analysis.detectedLanguage] ?? r.analysis.detectedLanguage}
+                  </Badge>
+                )}
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {r.analysis.symptoms.length > 0 ? (
+                <div className="flex flex-wrap gap-2">
+                  {r.analysis.symptoms.map((s) => (
+                    <span
+                      key={s.id ?? s.name}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/5 px-3 py-1 text-xs font-medium text-foreground"
+                    >
+                      <Check className="size-3 text-primary" />
+                      {s.name}
+                      {s.duration && <span className="text-muted-foreground">({s.duration})</span>}
+                      {s.id && (
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveDetectedSymptom(s.id)}
+                          disabled={busy}
+                          className="ml-0.5 text-muted-foreground hover:text-destructive"
+                          aria-label={`Remove ${s.name}`}
+                          title="Remove if misunderstood"
+                        >
+                          <X className="size-3" />
+                        </button>
+                      )}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  No specific symptoms were recognized yet. Please clarify below or edit your description.
+                </p>
+              )}
+
+              {r.analysis.negated.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                  <span className="font-semibold">Reported as absent:</span>
+                  {r.analysis.negated.map((neg) => (
+                    <Badge key={neg} variant="outline" className="text-xs line-through opacity-75">
+                      {neg}
+                    </Badge>
+                  ))}
+                </div>
+              )}
+
+              {/* Uncertain fuzzy spelling clarification */}
+              {r.analysis.uncertainInterpretations && r.analysis.uncertainInterpretations.length > 0 && (
+                <div className="rounded border border-info/30 bg-info/5 p-3 space-y-2 text-xs">
+                  <p className="font-semibold text-foreground">
+                    Please confirm uncertain spelling interpretations:
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {r.analysis.uncertainInterpretations.map((u) => (
+                      <div key={u.originalPhrase} className="flex items-center gap-2 rounded border bg-card px-2.5 py-1.5">
+                        <span>
+                          Did &ldquo;{u.originalPhrase}&rdquo; mean{" "}
+                          <strong>{u.normalizedLabel}</strong>?
+                        </span>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-6 px-2 text-[11px]"
+                          onClick={() => handleConfirmSymptom(u.normalizedSymptomId)}
+                          disabled={busy}
+                        >
+                          Yes
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-6 px-2 text-[11px]"
+                          onClick={() => handleRemoveDetectedSymptom(u.normalizedSymptomId)}
+                          disabled={busy}
+                        >
+                          No
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </CardContent>
+          </Card>
 
           {/* Possible Conditions & Differential Analysis */}
           <Card>
@@ -419,11 +606,11 @@ export default function SymptomCheckPage() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Activity className="size-5 text-primary" />
-                  <CardTitle className="text-lg">Differential Clinical Analysis & Possible Conditions</CardTitle>
+                  <CardTitle className="text-lg">Plausible Differential Conditions</CardTitle>
                 </div>
                 <div className="flex items-center gap-2">
                   <Badge variant="outline" className="text-xs font-mono">
-                    WHO ICD-11 Reference
+                    WHO ICD-11 + ML Differential
                   </Badge>
                   <Badge
                     variant={
@@ -440,70 +627,59 @@ export default function SymptomCheckPage() {
                 </div>
               </div>
               <p className="text-xs text-muted-foreground mt-1">
-                Evidence-based pattern correlation using ICD-11 terminology. Preliminary differential decision support — not a definitive medical diagnosis.
+                Based on your combined symptoms. Support levels reflect clinical pattern alignment, not a guaranteed diagnosis.
               </p>
             </CardHeader>
             <CardContent className="space-y-5 p-6">
               {r.analysis.possibleConditions && r.analysis.possibleConditions.length > 0 ? (
                 <div className="space-y-4">
-                  {r.analysis.possibleConditions.map((cond) => (
+                  {r.analysis.possibleConditions.map((cond, idx) => (
                     <div
                       key={cond.id}
-                      className="rounded-lg border border-border bg-card p-5 shadow-sm transition-all hover:border-primary/40 space-y-3.5"
+                      className="rounded-lg border border-border bg-card p-5 shadow-sm transition-all hover:border-primary/40 space-y-3"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-semibold text-muted-foreground">
+                            Condition {idx + 1}:
+                          </span>
                           <h4 className="font-serif text-lg font-bold text-foreground">
                             {cond.name}
                           </h4>
                           {cond.icd11Code && (
-                            <Badge
-                              variant="secondary"
-                              className="font-mono text-xs bg-muted text-muted-foreground border border-border"
-                            >
+                            <Badge variant="secondary" className="font-mono text-xs">
                               ICD-11: {cond.icd11Code}
                             </Badge>
                           )}
-                          <Badge
-                            variant="default"
-                            className="bg-primary/90 text-primary-foreground font-mono text-xs"
-                          >
-                            {cond.matchScore}% Overlap
-                          </Badge>
-                          <Badge
-                            variant={
-                              cond.urgency === "emergency"
-                                ? "destructive"
-                                : cond.urgency === "urgent"
-                                  ? "warning"
-                                  : "outline"
-                            }
-                            className="text-[11px] uppercase"
-                          >
-                            {cond.urgency}
-                          </Badge>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {cond.category && (
-                            <Badge variant="outline" className="text-xs text-muted-foreground">
-                              {cond.category}
+                          {cond.supportLevel && (
+                            <Badge
+                              variant={cond.supportLevel === "Strong Pattern Match" ? "default" : "outline"}
+                              className="text-xs"
+                            >
+                              {cond.supportLevel}
                             </Badge>
                           )}
-                          <Badge variant="secondary" className="text-xs font-semibold">
-                            Dept: {cond.department}
-                          </Badge>
                         </div>
+                        <Badge variant="secondary" className="text-xs font-semibold">
+                          Specialty: {cond.department}
+                        </Badge>
                       </div>
 
                       <p className="text-sm text-foreground/90 leading-relaxed">
                         {cond.description}
                       </p>
 
-                      {/* Matching symptoms */}
+                      {cond.whyConsidered && (
+                        <p className="text-xs text-muted-foreground">
+                          <strong className="text-foreground">Why considered:</strong> {cond.whyConsidered}
+                        </p>
+                      )}
+
+                      {/* Supporting symptoms */}
                       {cond.matchedSymptoms.length > 0 && (
                         <div className="space-y-1.5 pt-1">
                           <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                            Matching symptoms identified:
+                            Supporting symptoms:
                           </p>
                           <div className="flex flex-wrap gap-1.5">
                             {cond.matchedSymptoms.map((sym) => (
@@ -518,11 +694,11 @@ export default function SymptomCheckPage() {
                         </div>
                       )}
 
-                      {/* Missing classic symptoms */}
+                      {/* Missing / Clarifying symptoms */}
                       {cond.missingClassicSymptoms && cond.missingClassicSymptoms.length > 0 && (
                         <div className="space-y-1.5">
                           <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                            Classic symptoms not reported:
+                            Missing / clarifying symptoms:
                           </p>
                           <div className="flex flex-wrap gap-1.5">
                             {cond.missingClassicSymptoms.map((sym) => (
@@ -531,25 +707,27 @@ export default function SymptomCheckPage() {
                                 variant="outline"
                                 className="text-xs text-muted-foreground border-dashed"
                               >
-                                Absent: {sym}
+                                {sym}
                               </Badge>
                             ))}
                           </div>
                         </div>
                       )}
 
-                      {/* Cancer Safety Disclaimer for Oncology conditions */}
                       {cond.cancerSafetyDisclaimer && (
                         <div className="rounded border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
-                          <span className="font-semibold">Diagnostic Requirement: </span>
                           {cond.cancerSafetyDisclaimer}
                         </div>
                       )}
 
-                      {/* Recommended next steps */}
-                      <div className="rounded border border-primary/20 bg-primary/5 p-3 text-xs leading-relaxed mt-2">
-                        <span className="font-semibold text-primary">Recommended Clinical Next Steps: </span>
+                      <div className="rounded border border-primary/20 bg-primary/5 p-3 text-xs leading-relaxed">
+                        <span className="font-semibold text-primary">Recommended Next Step: </span>
                         <span className="text-foreground/90">{cond.nextSteps}</span>
+                        {cond.sources && cond.sources.length > 0 && (
+                          <p className="mt-1 text-[11px] text-muted-foreground">
+                            Reference: {cond.sources.join(" · ")}
+                          </p>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -558,18 +736,82 @@ export default function SymptomCheckPage() {
                 <div className="rounded-lg border border-border bg-muted/30 p-5 text-sm text-muted-foreground space-y-2">
                   <div className="flex items-center gap-2 font-semibold text-foreground">
                     <Info className="size-4 text-info" />
-                    <span>Inconclusive / No specific disease pattern matched</span>
+                    <span>Insufficient Information / Inconclusive</span>
                   </div>
-                  <p>
-                    The combination of symptoms entered did not match a specific disease entity in our clinical knowledge base. Many conditions share non-specific features.
-                  </p>
-                  <p>
-                    We recommend scheduling an in-person physical examination with a General Physician for formal clinical evaluation and baseline lab testing.
-                  </p>
+                  <p>{r.analysis.explanation}</p>
                 </div>
               )}
             </CardContent>
           </Card>
+
+          {/* Interactive Follow-Up Questions (Never shown in emergencies) */}
+          {r.analysis.followUpQuestions.length > 0 && r.analysis.urgency !== "emergency" && (
+            <Card className="border-amber-500/30 bg-amber-500/5">
+              <CardHeader className="pb-2">
+                <CardTitle className="flex items-center gap-2 text-sm font-semibold text-amber-900 dark:text-amber-200">
+                  <ClipboardEdit className="size-4" /> Clarifying Questions to Refine Your Assessment
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {r.analysis.followUpQuestions.map((q) => (
+                  <div
+                    key={q.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded border border-amber-500/20 bg-card p-3 text-xs"
+                  >
+                    <div>
+                      <p className="font-medium text-foreground">{q.question}</p>
+                      <p className="text-muted-foreground">{q.reason}</p>
+                    </div>
+                    {q.clarifiesSymptomId && (
+                      <div className="flex items-center gap-2">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-7 px-3 text-xs"
+                          onClick={() => handleFollowUpAnswer(q.clarifiesSymptomId, true)}
+                          disabled={busy}
+                        >
+                          Yes
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="h-7 px-3 text-xs"
+                          onClick={() => handleFollowUpAnswer(q.clarifiesSymptomId, false)}
+                          disabled={busy}
+                        >
+                          No
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+
+                <div className="flex items-center gap-2 pt-1">
+                  <input
+                    type="text"
+                    className="h-9 flex-1 rounded border border-border bg-card px-3 text-xs placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+                    placeholder='Add duration, severity, or more details (e.g. "for 3 days, severe")'
+                    value={followUpNote}
+                    onChange={(e) => setFollowUpNote(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleAddFollowUpText();
+                      }
+                    }}
+                  />
+                  <Button
+                    size="sm"
+                    onClick={handleAddFollowUpText}
+                    disabled={busy || !followUpNote.trim()}
+                  >
+                    Recalculate
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          )}
 
           {/* Recommended Department & Real Hospital Clinician */}
           <div className="grid gap-4 sm:grid-cols-2">
@@ -631,10 +873,15 @@ export default function SymptomCheckPage() {
                 ) : (
                   <div className="space-y-2">
                     <p className="text-sm text-muted-foreground">
-                      No specialist is currently listed for <span className="font-semibold">{r.analysis.suggestedDepartment}</span> in this hospital&apos;s directory.
+                      No specialist is currently listed for{" "}
+                      <span className="font-semibold">{r.analysis.suggestedDepartment}</span> in this hospital&apos;s directory.
                     </p>
                     <p className="text-xs text-muted-foreground">
-                      Please consult <Link href="/patient/appointments?dept=General%20Medicine" className="text-primary underline">General Medicine</Link> or contact the hospital front desk for an external specialty referral.
+                      Please consult{" "}
+                      <Link href="/patient/appointments?dept=General%20Medicine" className="text-primary underline">
+                        General Medicine
+                      </Link>{" "}
+                      or contact the hospital front desk for an external referral.
                     </p>
                   </div>
                 )}
@@ -678,62 +925,20 @@ export default function SymptomCheckPage() {
             </Card>
           )}
 
-          {/* Symptom Extraction & Clinical Summary */}
+          {/* Medical Disclaimer & Actions */}
           <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm font-semibold">
-                Recognized Symptoms & Transparency Review
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              {r.analysis.symptoms.length > 0 && (
-                <div className="space-y-1.5">
-                  <p className="text-xs font-semibold text-muted-foreground">
-                    Recognized symptoms in your submission:
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    {r.analysis.symptoms.map((s) => (
-                      <Badge
-                        key={s.name}
-                        variant={s.negated ? "outline" : "default"}
-                        className={s.negated ? "line-through opacity-75" : ""}
-                      >
-                        {s.negated ? `Negated: ${s.name}` : s.name}
-                      </Badge>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {r.analysis.followUpQuestions.length > 0 && (
-                <div className="rounded border border-amber-500/30 bg-amber-500/5 p-4 space-y-2">
-                  <p className="flex items-center gap-2 text-sm font-semibold text-amber-800 dark:text-amber-300">
-                    <ClipboardEdit className="size-4" /> Recommended clinical points to mention to your clinician:
-                  </p>
-                  <ul className="space-y-1.5 text-xs text-muted-foreground">
-                    {r.analysis.followUpQuestions.map((q) => (
-                      <li key={q.id}>
-                        • <span className="font-medium text-foreground">{q.question}</span>{" "}
-                        <span className="opacity-70">({q.reason})</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {/* Medical Disclaimer */}
+            <CardContent className="space-y-4 p-5">
               <div className="rounded border border-border bg-muted/40 p-3 text-xs text-muted-foreground flex items-start gap-2">
                 <ShieldAlert className="size-4 shrink-0 mt-0.5 text-primary" />
                 <span>{r.disclaimer}</span>
               </div>
 
-              {/* Action buttons */}
-              <div className="flex flex-wrap gap-3 pt-2">
+              <div className="flex flex-wrap gap-3">
                 <Button variant="outline" onClick={reset}>
                   <RotateCcw className="size-4" /> Start new assessment
                 </Button>
                 <Button variant="ghost" onClick={() => setResult(null)}>
-                  <ClipboardEdit className="size-4" /> Modify symptoms & re-check
+                  <ClipboardEdit className="size-4" /> Edit description & re-check
                 </Button>
               </div>
             </CardContent>
@@ -743,90 +948,86 @@ export default function SymptomCheckPage() {
 
       {/* ══════════ INPUT FORM ══════════ */}
       {!r && (
-        <div className="space-y-6">
-          {/* Narrative / Voice input */}
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="flex items-center justify-between text-base">
-                <span>Describe your symptoms</span>
-                <span className="text-xs font-normal text-muted-foreground">
-                  {editedAfter ? "edited by you" : inputMode === "voice" ? "from voice" : "typed"}
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="flex items-center justify-between text-base">
+              <span>Describe your symptoms</span>
+              <span className="text-xs font-normal text-muted-foreground">
+                {editedAfter ? "edited by you" : inputMode === "voice" ? "from voice" : "typed"}
+              </span>
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <textarea
+              className="min-h-32 w-full rounded border border-border bg-card px-3.5 py-2.5 text-sm focus:outline-none focus:ring-1 focus:ring-primary placeholder:text-muted-foreground"
+              placeholder='Type or speak in any supported language, e.g. "I have headch, fever and body pain for 3 days" or "Muje 3 din se bukhar aur sar dard hai" or "Nange tale novu ide mattu jwara ide"'
+              value={text}
+              maxLength={2000}
+              onChange={(e) => {
+                setText(e.target.value);
+                setInputMode(e.target.value ? inputMode : "text");
+                setEditedAfter(true);
+                stopRecognition();
+              }}
+              aria-label="Describe your symptoms"
+            />
+
+            {/* mic & language controls */}
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                type="button"
+                variant={listening ? "destructive" : "outline"}
+                onClick={listening ? stopRecognition : startRecognition}
+                disabled={!supported}
+                aria-label={listening ? "Stop recording" : "Start recording"}
+              >
+                {listening ? <Square className="size-4" /> : <Mic className="size-4" />}
+                {listening ? "Stop" : "Speak symptoms"}
+              </Button>
+              {listening && (
+                <span className="flex items-center gap-2 text-sm text-destructive" role="status">
+                  <span className="size-2 animate-pulse rounded-full bg-destructive" /> Listening… speak now
                 </span>
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <textarea
-                className="min-h-28 w-full rounded border border-border bg-card px-3.5 py-2.5 text-sm focus:outline-none focus:ring-1 focus:ring-primary placeholder:text-muted-foreground"
-                placeholder='Describe your symptoms, duration, or severity (e.g. "I have had a high fever, body ache, headache, pain behind the eyes, nausea, vomiting and skin rash for 3 days")'
-                value={text}
-                maxLength={2000}
-                onChange={(e) => {
-                  setText(e.target.value);
-                  setInputMode(e.target.value ? inputMode : "text");
-                  setEditedAfter(true);
-                  stopRecognition();
-                }}
-                aria-label="Describe your symptoms"
-              />
-
-              {/* mic controls */}
-              <div className="flex flex-wrap items-center gap-3">
-                <Button
-                  type="button"
-                  variant={listening ? "destructive" : "outline"}
-                  onClick={listening ? stopRecognition : startRecognition}
-                  disabled={!supported}
-                  aria-label={listening ? "Stop recording" : "Start recording"}
-                >
-                  {listening ? <Square className="size-4" /> : <Mic className="size-4" />}
-                  {listening ? "Stop" : "Speak symptoms"}
-                </Button>
-                {listening && (
-                  <span className="flex items-center gap-2 text-sm text-destructive" role="status">
-                    <span className="size-2 animate-pulse rounded-full bg-destructive" /> Listening… speak now
-                  </span>
-                )}
-                <select
-                  className="rounded border border-border bg-card px-2 py-1.5 text-xs"
-                  value={lang}
-                  onChange={(e) => setLang(e.target.value)}
-                  aria-label="Speech recognition language"
-                >
-                  <option value="en-US">English (India/US)</option>
-                  <option value="hi-IN">हिन्दी (Hindi)</option>
-                  <option value="ta-IN">தமிழ் (Tamil)</option>
-                  <option value="bn-IN">বাংলা (Bengali)</option>
-                  <option value="mr-IN">मराठी (Marathi)</option>
-                  <option value="te-IN">తెలుగు (Telugu)</option>
-                </select>
-                {!supported && (
-                  <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <Keyboard className="size-3.5" /> Voice not supported here — typing works everywhere.
-                  </span>
-                )}
-              </div>
-
-              {speechError && (
-                <p className="rounded border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning" role="alert">
-                  {speechError}
-                </p>
               )}
+              <select
+                className="rounded border border-border bg-card px-2 py-1.5 text-xs"
+                value={lang}
+                onChange={(e) => setLang(e.target.value)}
+                aria-label="Preferred language"
+              >
+                {SPEECH_LANG_OPTIONS.map((opt) => (
+                  <option key={opt.code} value={opt.code}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              {!supported && (
+                <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <Keyboard className="size-3.5" /> Voice not supported here — typing works everywhere.
+                </span>
+              )}
+            </div>
 
-              <div className="flex items-center justify-between pt-2 border-t">
-                <p className="text-xs text-muted-foreground">
-                  {text.length}/2000 characters
-                </p>
-                <Button
-                  onClick={submit}
-                  disabled={busy || text.trim().length < 3}
-                  className="font-semibold"
-                >
-                  {busy ? "Evaluating clinical profile…" : "Evaluate Symptoms"}
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
-        </div>
+            {speechError && (
+              <p className="rounded border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning" role="alert">
+                {speechError}
+              </p>
+            )}
+
+            <div className="flex items-center justify-between pt-2 border-t">
+              <p className="text-xs text-muted-foreground">
+                {text.length}/2000 characters · supports 10 languages & mixed input
+              </p>
+              <Button
+                onClick={() => runAssessment()}
+                disabled={busy || text.trim().length < 2}
+                className="font-semibold"
+              >
+                {busy ? "Evaluating clinical profile…" : "Evaluate Symptoms"}
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
       )}
 
       {/* past assessments from DB */}

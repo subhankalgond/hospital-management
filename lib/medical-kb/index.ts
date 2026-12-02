@@ -8,4 +8,5 @@ export * from "./types";
 export * from "./sources";
 export * from "./symptoms";
 export * from "./diseases";
+export * from "./multilingual";
 export * from "./matcher";

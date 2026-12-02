@@ -21,16 +21,25 @@ export async function POST(req: Request) {
   if ("response" in guard) return guard.response;
   const account = guard.account;
 
-  const body = await readJson<{ transcript?: string; inputMode?: string; patientId?: string; symptoms?: string[] }>(req);
+  const body = await readJson<{
+    transcript?: string;
+    inputMode?: string;
+    patientId?: string;
+    symptoms?: string[];
+    negatedSymptoms?: string[];
+  }>(req);
   if (!body) return apiError("Invalid JSON body", 400);
 
   const rawSymptoms = Array.isArray(body.symptoms)
     ? body.symptoms.filter((s): s is string => typeof s === "string" && s.trim().length > 0)
     : [];
+  const rawNegated = Array.isArray(body.negatedSymptoms)
+    ? body.negatedSymptoms.filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+    : [];
 
   let transcript = (body.transcript ?? "").trim();
   if (!transcript && rawSymptoms.length === 0) {
-    return apiError("Please select or describe at least one symptom", 400);
+    return apiError("Please describe at least one symptom", 400);
   }
   if (!transcript && rawSymptoms.length > 0) {
     transcript = rawSymptoms.join(", ");
@@ -50,8 +59,8 @@ export async function POST(req: Request) {
     return apiError("No patient profile linked to this account.", 403);
   }
 
-  // 1. analyze with multi-symptom clinical decision engine
-  const analysis = analyzeSymptoms(transcript, rawSymptoms);
+  // 1. analyze with multilingual + ML + WHO ICD-11 clinical intelligence engine
+  const analysis = analyzeSymptoms(transcript, rawSymptoms, rawNegated);
 
   // 2. doctor recommendation — real doctors from the DB whose specialty
   //    matches the suggested department; never invented.
@@ -92,11 +101,13 @@ export async function POST(req: Request) {
       transcript,
       inputMode,
       extracted: {
+        detectedLanguage: analysis.detectedLanguage ?? "en",
         symptoms: analysis.symptoms,
         negated: analysis.negated,
         duration: analysis.duration ?? null,
         severity: analysis.severity ?? null,
         possibleConditions: analysis.possibleConditions,
+        modelVersion: analysis.kbMetadata?.modelVersion ?? null,
         version: analysis.version,
       },
       suggestedDepartment: analysis.suggestedDepartment,
