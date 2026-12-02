@@ -747,3 +747,90 @@ export const labReportFiles = pgTable(
 );
 
 export type LabReportFileRow = typeof labReportFiles.$inferSelect;
+
+/* ─────────────── Global Disease KB, Specialties & ML Versioning ─────────────── */
+
+export const medicalSpecialties = pgTable("medical_specialties", {
+  id: text("id").primaryKey(), // e.g. "gastroenterology", "neurology"
+  title: text("title").notNull(),
+  hospitalDepartment: text("hospital_department").notNull(),
+  fallbackDepartment: text("fallback_department").notNull().default("General Medicine"),
+  aliases: jsonb("aliases").notNull().default([]),
+  description: text("description").notNull().default(""),
+});
+
+export const diseases = pgTable(
+  "diseases",
+  {
+    id: text("id").primaryKey(),
+    icdCode: text("icd_code").notNull().default(""),
+    icdStandard: text("icd_standard").notNull().default("WHO ICD-11"),
+    name: text("name").notNull(),
+    alternativeNames: jsonb("alternative_names").notNull().default([]),
+    category: text("category").notNull(),
+    description: text("description").notNull().default(""),
+    primarySpecialtyId: text("primary_specialty_id")
+      .notNull()
+      .references(() => medicalSpecialties.id),
+    urgency: text("urgency").notNull().default("routine"),
+    reviewStatus: text("review_status").notNull().default("knowledge-base-only"), // clinically-validated | knowledge-base-only
+    source: text("source").notNull().default("WHO ICD-11 / MedlinePlus"),
+    license: text("license").notNull().default(""),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => ({
+    catIdx: index("diseases_category_idx").on(t.category),
+    icdIdx: index("diseases_icd_idx").on(t.icdCode),
+  })
+);
+
+export const kbSymptoms = pgTable("symptoms", {
+  id: text("id").primaryKey(),
+  standardMedicalName: text("standard_medical_name").notNull(),
+  patientFriendlyName: text("patient_friendly_name").notNull(),
+  synonyms: jsonb("synonyms").notNull().default([]),
+  bodyLocation: text("body_location").notNull().default("constitutional"),
+  isEmergencyIndicator: boolean("is_emergency_indicator").notNull().default(false),
+  isCancerWarningSign: boolean("is_cancer_warning_sign").notNull().default(false),
+});
+
+export const diseaseSymptoms = pgTable(
+  "disease_symptoms",
+  {
+    id: text("id").primaryKey(),
+    diseaseId: text("disease_id")
+      .notNull()
+      .references(() => diseases.id, { onDelete: "cascade" }),
+    symptomId: text("symptom_id")
+      .notNull()
+      .references(() => kbSymptoms.id, { onDelete: "cascade" }),
+    relationship: text("relationship").notNull().default("associated"), // core | associated | less_likely
+    weight: real("weight").notNull().default(1.0),
+  },
+  (t) => ({
+    diseaseIdx: index("disease_symptoms_disease_idx").on(t.diseaseId),
+    symptomIdx: index("disease_symptoms_symptom_idx").on(t.symptomId),
+  })
+);
+
+export const modelVersions = pgTable("model_versions", {
+  version: text("version").primaryKey(),
+  modelType: text("model_type").notNull(),
+  numDiseases: integer("num_diseases").notNull(),
+  numSymptoms: integer("num_symptoms").notNull(),
+  datasetSource: text("dataset_source").notNull(),
+  trainedAt: text("trained_at").notNull(),
+});
+
+export const modelEvaluations = pgTable("model_evaluations", {
+  id: text("id").primaryKey(),
+  modelVersion: text("model_version")
+    .notNull()
+    .references(() => modelVersions.version, { onDelete: "cascade" }),
+  top1Accuracy: real("top1_accuracy").notNull(),
+  top3Accuracy: real("top3_accuracy").notNull(),
+  macroF1: real("macro_f1").notNull(),
+  microF1: real("micro_f1").notNull(),
+  calibrationEce: real("calibration_ece").notNull(),
+  evaluatedAt: timestamp("evaluated_at", { withTimezone: true }).notNull().defaultNow(),
+});

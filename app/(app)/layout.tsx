@@ -62,6 +62,7 @@ const NAV: NavItem[] = [
   { href: "/admin/patients", label: "Patients", icon: Users, roles: ["admin"] },
   { href: "/admin/appointments", label: "Appointments", icon: CalendarDays, roles: ["admin"] },
   { href: "/admin/staff", label: "Staff & doctors", icon: Stethoscope, roles: ["admin"] },
+  { href: "/admin/diseases", label: "Disease KB & ML", icon: Brain, roles: ["admin"] },
   { href: "/admin/forecasting", label: "Forecasting", icon: TrendingUp, roles: ["admin"] },
   { href: "/emergency", label: "Emergency Center", icon: AlertTriangle, roles: ["admin"] },
   { href: "/beds", label: "Bed management", icon: BedDouble, roles: ["admin"] },
