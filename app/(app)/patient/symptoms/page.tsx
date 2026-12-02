@@ -6,21 +6,16 @@ import {
   Mic,
   Square,
   Keyboard,
-  Stethoscope,
   AlertTriangle,
   PhoneCall,
-  CheckCircle2,
   RotateCcw,
   ClipboardEdit,
-  Plus,
-  X,
   Check,
   Activity,
   ArrowRight,
   ShieldAlert,
   Info,
   BookOpen,
-  Sparkles,
 } from "lucide-react";
 import { useStore } from "@/lib/store";
 import {
@@ -101,82 +96,6 @@ interface AnalysisResult {
   disclaimer: string;
 }
 
-/* ─────────────── grouped quick symptom presets ─────────────── */
-
-const SYMPTOM_PRESET_CATEGORIES: { name: string; symptoms: string[] }[] = [
-  {
-    name: "General & Constitutional",
-    symptoms: [
-      "High fever",
-      "Chills and shivering",
-      "Night sweats",
-      "Weight loss without trying",
-      "Extreme tiredness or exhaustion",
-      "Unexplained lump or mass",
-    ],
-  },
-  {
-    name: "Head, Neck & Neurological",
-    symptoms: [
-      "Headache",
-      "Pain behind the eyes",
-      "Dizziness or lightheadedness",
-      "Face drooping on one side",
-      "Slurred speech or trouble speaking",
-      "Weakness on one side of the body",
-      "Seizure or convulsions",
-      "Shaking hands or tremors",
-    ],
-  },
-  {
-    name: "Cardiovascular & Respiratory",
-    symptoms: [
-      "Chest pain or tightness",
-      "Pain radiating to left arm or jaw",
-      "Shortness of breath",
-      "Whistling or wheezing sound",
-      "Cough lasting more than 3 weeks",
-      "Coughing up blood",
-      "Racing or fluttering heartbeat",
-      "Swelling in ankles or legs",
-      "Pain and swelling in one calf",
-    ],
-  },
-  {
-    name: "Gastrointestinal & Digestive",
-    symptoms: [
-      "Nausea and vomiting",
-      "Stomach pain or belly cramps",
-      "Severe pain in lower right belly",
-      "Difficulty swallowing food",
-      "Yellowing of skin or eyes",
-      "Blood in stool or black stools",
-      "Persistent loose watery stools",
-    ],
-  },
-  {
-    name: "Musculoskeletal & Skin",
-    symptoms: [
-      "Joint pain or aching joints",
-      "Swollen red hot joints",
-      "Difficulty moving or morning stiffness",
-      "Generalized body ache",
-      "Skin rash or red spots",
-      "Changing mole or dark skin growth",
-      "Sore or ulcer that does not heal",
-    ],
-  },
-  {
-    name: "Genitourinary & Hormonal",
-    symptoms: [
-      "Burning or painful urination",
-      "Blood in urine",
-      "Excessive thirst and frequent urination",
-      "Abnormal vaginal bleeding",
-    ],
-  },
-];
-
 /* ─────────────── speech recognition hook ─────────────── */
 
 interface SpeechRecognitionLike {
@@ -211,9 +130,6 @@ export default function SymptomCheckPage() {
   const doctors = useStore((s) => s.doctors);
   const toast = useStore((s) => s.toast);
 
-  const [selectedSymptoms, setSelectedSymptoms] = React.useState<string[]>([]);
-  const [customSymptomInput, setCustomSymptomInput] = React.useState("");
-  const [activeCategoryTab, setActiveCategoryTab] = React.useState<string>("All");
   const [text, setText] = React.useState("");
   const [listening, setListening] = React.useState(false);
   const [speechError, setSpeechError] = React.useState<string | null>(null);
@@ -244,38 +160,6 @@ export default function SymptomCheckPage() {
       }
     };
   }, []);
-
-  function togglePresetSymptom(symptom: string) {
-    setSelectedSymptoms((prev) => {
-      const exists = prev.some((s) => s.toLowerCase() === symptom.toLowerCase());
-      if (exists) {
-        return prev.filter((s) => s.toLowerCase() !== symptom.toLowerCase());
-      } else {
-        return [...prev, symptom];
-      }
-    });
-  }
-
-  function addCustomSymptom() {
-    const trimmed = customSymptomInput.trim();
-    if (!trimmed) return;
-    const exists = selectedSymptoms.some((s) => s.toLowerCase() === trimmed.toLowerCase());
-    if (exists) {
-      toast({ title: `"${trimmed}" is already added.`, variant: "destructive" });
-      setCustomSymptomInput("");
-      return;
-    }
-    setSelectedSymptoms((prev) => [...prev, trimmed]);
-    setCustomSymptomInput("");
-  }
-
-  function removeSymptom(symptom: string) {
-    setSelectedSymptoms((prev) => prev.filter((s) => s !== symptom));
-  }
-
-  function clearAllSymptoms() {
-    setSelectedSymptoms([]);
-  }
 
   function stopRecognition() {
     isListeningRef.current = false;
@@ -401,8 +285,6 @@ export default function SymptomCheckPage() {
   function reset() {
     baseRef.current = "";
     setText("");
-    setSelectedSymptoms([]);
-    setCustomSymptomInput("");
     setResult(null);
     setSpeechError(null);
     setEditedAfter(false);
@@ -411,9 +293,9 @@ export default function SymptomCheckPage() {
 
   async function submit() {
     const trimmedText = text.trim();
-    if (selectedSymptoms.length === 0 && trimmedText.length < 3) {
+    if (trimmedText.length < 3) {
       toast({
-        title: "Please select or describe at least one symptom to evaluate.",
+        title: "Please describe your symptoms first.",
         variant: "destructive",
       });
       return;
@@ -425,7 +307,6 @@ export default function SymptomCheckPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           transcript: trimmedText,
-          symptoms: selectedSymptoms,
           inputMode,
         }),
       });
@@ -446,12 +327,6 @@ export default function SymptomCheckPage() {
   }
 
   const r = result;
-
-  // Filter symptoms according to selected category tab
-  const displayedCategories =
-    activeCategoryTab === "All"
-      ? SYMPTOM_PRESET_CATEGORIES
-      : SYMPTOM_PRESET_CATEGORIES.filter((c) => c.name.toLowerCase().includes(activeCategoryTab.toLowerCase()));
 
   return (
     <>
@@ -869,137 +744,11 @@ export default function SymptomCheckPage() {
       {/* ══════════ INPUT FORM ══════════ */}
       {!r && (
         <div className="space-y-6">
-          {/* Quick Multi-Symptom Selector Chips */}
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base flex items-center justify-between">
-                <span>Select Symptoms by Clinical Category</span>
-                <span className="text-xs font-normal text-muted-foreground">
-                  {selectedSymptoms.length} selected
-                </span>
-              </CardTitle>
-              <p className="text-xs text-muted-foreground">
-                Browse categories or use the search box to add symptoms. Select as many as apply to your current condition.
-              </p>
-
-              {/* Category Filter Tabs */}
-              <div className="flex flex-wrap gap-1.5 pt-2">
-                {["All", "Constitutional", "Neurological", "Cardiovascular", "Digestive", "Musculoskeletal", "Genitourinary"].map((tab) => (
-                  <button
-                    key={tab}
-                    type="button"
-                    onClick={() => setActiveCategoryTab(tab)}
-                    className={`rounded px-2.5 py-1 text-xs font-medium transition-colors ${
-                      activeCategoryTab === tab
-                        ? "bg-primary text-primary-foreground font-semibold"
-                        : "bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground"
-                    }`}
-                  >
-                    {tab}
-                  </button>
-                ))}
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="space-y-4">
-                {displayedCategories.map((cat) => (
-                  <div key={cat.name} className="space-y-2">
-                    <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                      {cat.name}
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                      {cat.symptoms.map((preset) => {
-                        const isSelected = selectedSymptoms.some(
-                          (s) => s.toLowerCase() === preset.toLowerCase()
-                        );
-                        return (
-                          <button
-                            key={preset}
-                            type="button"
-                            onClick={() => togglePresetSymptom(preset)}
-                            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-all ${
-                              isSelected
-                                ? "bg-primary text-primary-foreground shadow-sm ring-2 ring-primary ring-offset-1"
-                                : "bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground border border-border"
-                            }`}
-                          >
-                            {isSelected ? <Check className="size-3.5" /> : <Plus className="size-3.5" />}
-                            {preset}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              {/* Custom symptom input */}
-              <div className="flex items-center gap-2 pt-3 border-t">
-                <input
-                  type="text"
-                  className="h-9 flex-1 rounded border border-border bg-card px-3 text-xs placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
-                  placeholder='Type any other symptom (e.g. "pain behind the eyes", "unexplained weight loss", "coughing blood")'
-                  value={customSymptomInput}
-                  onChange={(e) => setCustomSymptomInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      addCustomSymptom();
-                    }
-                  }}
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={addCustomSymptom}
-                  disabled={!customSymptomInput.trim()}
-                >
-                  <Plus className="size-3.5" /> Add
-                </Button>
-              </div>
-
-              {/* Selected symptoms badge tray */}
-              {selectedSymptoms.length > 0 && (
-                <div className="rounded-lg border border-primary/20 bg-primary/5 p-3 space-y-2">
-                  <div className="flex items-center justify-between text-xs font-semibold text-primary">
-                    <span>Active Selected Symptoms ({selectedSymptoms.length}):</span>
-                    <button
-                      type="button"
-                      onClick={clearAllSymptoms}
-                      className="text-xs text-muted-foreground hover:text-destructive underline"
-                    >
-                      Clear all
-                    </button>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {selectedSymptoms.map((sym) => (
-                      <span
-                        key={sym}
-                        className="inline-flex items-center gap-1 rounded bg-card border border-primary/30 px-2.5 py-1 text-xs font-medium text-foreground shadow-sm"
-                      >
-                        {sym}
-                        <button
-                          type="button"
-                          onClick={() => removeSymptom(sym)}
-                          className="text-muted-foreground hover:text-destructive"
-                          aria-label={`Remove ${sym}`}
-                        >
-                          <X className="size-3" />
-                        </button>
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-
           {/* Narrative / Voice input */}
           <Card>
             <CardHeader className="pb-2">
               <CardTitle className="flex items-center justify-between text-base">
-                <span>Free-Text Clinical Narrative or Voice Dictation (Optional)</span>
+                <span>Describe your symptoms</span>
                 <span className="text-xs font-normal text-muted-foreground">
                   {editedAfter ? "edited by you" : inputMode === "voice" ? "from voice" : "typed"}
                 </span>
@@ -1007,8 +756,8 @@ export default function SymptomCheckPage() {
             </CardHeader>
             <CardContent className="space-y-4">
               <textarea
-                className="min-h-24 w-full rounded border border-border bg-card px-3.5 py-2.5 text-sm focus:outline-none focus:ring-1 focus:ring-primary placeholder:text-muted-foreground"
-                placeholder='Optionally describe duration, severity, or additional context (e.g. "I have had a high fever and severe headache for 4 days with nausea but no cough")'
+                className="min-h-28 w-full rounded border border-border bg-card px-3.5 py-2.5 text-sm focus:outline-none focus:ring-1 focus:ring-primary placeholder:text-muted-foreground"
+                placeholder='Describe your symptoms, duration, or severity (e.g. "I have had a high fever, body ache, headache, pain behind the eyes, nausea, vomiting and skin rash for 3 days")'
                 value={text}
                 maxLength={2000}
                 onChange={(e) => {
@@ -1017,7 +766,7 @@ export default function SymptomCheckPage() {
                   setEditedAfter(true);
                   stopRecognition();
                 }}
-                aria-label="Additional clinical symptom details"
+                aria-label="Describe your symptoms"
               />
 
               {/* mic controls */}
@@ -1052,7 +801,7 @@ export default function SymptomCheckPage() {
                 </select>
                 {!supported && (
                   <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <Keyboard className="size-3.5" /> Voice not supported here — typing & chips work everywhere.
+                    <Keyboard className="size-3.5" /> Voice not supported here — typing works everywhere.
                   </span>
                 )}
               </div>
@@ -1065,13 +814,11 @@ export default function SymptomCheckPage() {
 
               <div className="flex items-center justify-between pt-2 border-t">
                 <p className="text-xs text-muted-foreground">
-                  {selectedSymptoms.length > 0
-                    ? `${selectedSymptoms.length} symptom(s) active`
-                    : "Select chips or type description"}
+                  {text.length}/2000 characters
                 </p>
                 <Button
                   onClick={submit}
-                  disabled={busy || (selectedSymptoms.length === 0 && text.trim().length < 3)}
+                  disabled={busy || text.trim().length < 3}
                   className="font-semibold"
                 >
                   {busy ? "Evaluating clinical profile…" : "Evaluate Symptoms"}
