@@ -6,6 +6,7 @@
  */
 export * from "./types";
 export * from "./sources";
+export * from "./specialties";
 export * from "./symptoms";
 export * from "./diseases";
 export * from "./multilingual";

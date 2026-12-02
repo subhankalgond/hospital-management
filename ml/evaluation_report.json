@@ -1,19 +1,19 @@
 {
   "model_type": "Multinomial LogisticRegression (balanced class weights, L2 regularized)",
-  "best_C": 4.0,
+  "best_C": 1.0,
   "dataset_source": "Synthesized clinical vignettes from CarePulse WHO ICD-11 & MedlinePlus KB (with dropout & noise)",
-  "total_vignettes": 1836,
-  "train_val_samples": 1560,
-  "held_out_test_samples": 276,
-  "num_diseases": 51,
-  "num_symptoms": 46,
-  "held_out_top1_accuracy": 0.7283,
-  "held_out_top3_accuracy": 0.9058,
-  "macro_precision": 0.78,
-  "macro_recall": 0.7288,
-  "macro_f1": 0.7294,
-  "micro_f1": 0.7283,
-  "expected_calibration_error": 0.0667,
+  "total_vignettes": 2376,
+  "train_val_samples": 2019,
+  "held_out_test_samples": 357,
+  "num_diseases": 66,
+  "num_symptoms": 59,
+  "held_out_top1_accuracy": 0.7339,
+  "held_out_top3_accuracy": 0.8936,
+  "macro_precision": 0.7816,
+  "macro_recall": 0.7348,
+  "macro_f1": 0.7343,
+  "micro_f1": 0.7339,
+  "expected_calibration_error": 0.1752,
   "per_category_test_accuracy": {
     "Autoimmune & Rheumatology": {
       "samples": 10,
@@ -21,60 +21,60 @@
     },
     "Cardiovascular": {
       "samples": 28,
-      "top1_accuracy": 0.8929
+      "top1_accuracy": 0.8571
     },
     "Dermatology": {
-      "samples": 11,
-      "top1_accuracy": 0.8182
+      "samples": 16,
+      "top1_accuracy": 0.8125
     },
     "Endocrine & Metabolic": {
-      "samples": 18,
-      "top1_accuracy": 0.6111
+      "samples": 16,
+      "top1_accuracy": 0.8125
     },
     "Gastroenterology & Hepatology": {
-      "samples": 15,
-      "top1_accuracy": 0.6667
+      "samples": 43,
+      "top1_accuracy": 0.5581
     },
     "Genetic & Rare Diseases": {
-      "samples": 10,
-      "top1_accuracy": 0.9
+      "samples": 11,
+      "top1_accuracy": 0.7273
     },
     "Hematology": {
       "samples": 6,
-      "top1_accuracy": 0.6667
+      "top1_accuracy": 0.8333
     },
     "Infectious Diseases": {
-      "samples": 42,
-      "top1_accuracy": 0.7143
+      "samples": 48,
+      "top1_accuracy": 0.7708
     },
     "Mental Health": {
-      "samples": 10,
-      "top1_accuracy": 0.8
+      "samples": 12,
+      "top1_accuracy": 0.75
     },
     "Musculoskeletal & Orthopedics": {
-      "samples": 12,
-      "top1_accuracy": 0.6667
+      "samples": 15,
+      "top1_accuracy": 0.8667
     },
     "Nephrology & Urology": {
       "samples": 11,
       "top1_accuracy": 0.5455
     },
     "Neurology": {
-      "samples": 23,
-      "top1_accuracy": 0.9565
+      "samples": 32,
+      "top1_accuracy": 0.875
     },
     "Oncology": {
-      "samples": 59,
-      "top1_accuracy": 0.661
+      "samples": 80,
+      "top1_accuracy": 0.7125
     },
     "Reproductive & Women's Health": {
       "samples": 6,
-      "top1_accuracy": 0.5
+      "top1_accuracy": 0.8333
     },
     "Respiratory": {
-      "samples": 15,
-      "top1_accuracy": 0.8
+      "samples": 23,
+      "top1_accuracy": 0.6522
     }
   },
-  "trained_at_utc": "2026-12-02T06:54:23.024363+00:00"
+  "trained_at_utc": "2026-12-02T07:24:51.823151+00:00"
 }

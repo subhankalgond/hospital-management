@@ -6,6 +6,7 @@ import { symptomAssessments, doctors as doctorsT } from "@/db/schema";
 import { json, apiError, readJson, newId, requireAccount } from "@/lib/server/api";
 import { recordAudit } from "@/lib/server/audit";
 import { analyzeSymptoms, ANALYSIS_DISCLAIMER } from "@/lib/nlp/multi";
+import { getSpecialtyDef } from "@/lib/medical-kb";
 
 /**
  * POST /api/symptom-assessments
@@ -62,17 +63,40 @@ export async function POST(req: Request) {
   // 1. analyze with multilingual + ML + WHO ICD-11 clinical intelligence engine
   const analysis = analyzeSymptoms(transcript, rawSymptoms, rawNegated);
 
-  // 2. doctor recommendation — real doctors from the DB whose specialty
-  //    matches the suggested department; never invented.
-  let candidateDocs: (typeof doctorsT.$inferSelect)[] = [];
+  // 2. Validated Disease-to-Specialty -> Real Doctor Database Lookup
+  const specDef = getSpecialtyDef(analysis.suggestedSpecialtyId);
+  let allDocs: (typeof doctorsT.$inferSelect)[] = [];
   try {
     const db = await getDb();
-    candidateDocs = await db
-      .select()
-      .from(doctorsT)
-      .where(eq(doctorsT.department, analysis.suggestedDepartment));
+    allDocs = await db.select().from(doctorsT);
   } catch (err) {
     console.error("[symptom-assessments] Failed to query doctors from db:", err);
+  }
+
+  const targetDeptLower = specDef.hospitalDepartment.toLowerCase();
+  const aliases = specDef.doctorSpecialtyAliases.map((a) => a.toLowerCase());
+
+  // Match exact department or specialty aliases (case-insensitive)
+  const exactSpecialists = allDocs.filter((d) => {
+    const docDept = (d.department ?? "").toLowerCase();
+    const docSpec = (d.specialty ?? "").toLowerCase();
+    return (
+      docDept === targetDeptLower ||
+      aliases.some((alias) => docSpec.includes(alias) || docDept.includes(alias))
+    );
+  });
+
+  const specialistAvailableInHospital = exactSpecialists.length > 0;
+
+  let candidateDocs = exactSpecialists;
+  let doctorRecommendationNote: string | null = null;
+
+  if (!specialistAvailableInHospital && analysis.urgency !== "emergency") {
+    const fallbackDeptLower = specDef.fallbackDepartment.toLowerCase();
+    candidateDocs = allDocs.filter(
+      (d) => (d.department ?? "").toLowerCase() === fallbackDeptLower
+    );
+    doctorRecommendationNote = `No ${specDef.title} is currently listed in this hospital's directory. Showing ${specDef.fallbackDepartment} clinicians for initial evaluation and specialist referral.`;
   }
 
   const sortedDocs = candidateDocs.sort(
@@ -132,6 +156,9 @@ export async function POST(req: Request) {
     {
       id,
       analysis,
+      recommendedSpecialty: specDef.title,
+      specialistAvailableInHospital,
+      doctorRecommendationNote,
       doctor: recommended
         ? {
             id: recommended.id,
@@ -220,16 +247,16 @@ export async function GET(req: Request) {
   if (account.role === "doctor" || account.role === "admin") {
     const rows = requested
       ? await db
-          .select()
-          .from(symptomAssessments)
-          .where(eq(symptomAssessments.patientId, requested))
-          .orderBy(desc(symptomAssessments.createdAt))
-          .limit(100)
+        .select()
+        .from(symptomAssessments)
+        .where(eq(symptomAssessments.patientId, requested))
+        .orderBy(desc(symptomAssessments.createdAt))
+        .limit(100)
       : await db
-          .select()
-          .from(symptomAssessments)
-          .orderBy(desc(symptomAssessments.createdAt))
-          .limit(100);
+        .select()
+        .from(symptomAssessments)
+        .orderBy(desc(symptomAssessments.createdAt))
+        .limit(100);
 
     // Viewing a specific patient's assessments is audited.
     if (requested) {

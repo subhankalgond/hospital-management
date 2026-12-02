@@ -12,6 +12,7 @@
 import { GLOBAL_SYMPTOMS } from "./symptoms";
 import { GLOBAL_DISEASES } from "./diseases";
 import { KB_METADATA, MEDICAL_SOURCES } from "./sources";
+import { getSpecialtyDef } from "./specialties";
 import { normalizeMultilingualInput } from "./multilingual";
 import {
   MatchedDiseaseResult,
@@ -246,6 +247,7 @@ export function matchDiseases(
     if (totalMatchedCount === 0) continue;
 
     const negatedCoreCount = disease.coreSymptoms.filter((s) => negatedSet.has(s)).length;
+    const lessLikelyCount = (disease.lessLikelyIf ?? []).filter((s) => positiveSet.has(s)).length;
 
     const weightedMatched = matchedCore.length * 2.0 + matchedAssociated.length * 1.0;
     const weightedDiseaseTotal = disease.coreSymptoms.length * 2.0 + disease.associatedSymptoms.length * 1.0;
@@ -259,7 +261,7 @@ export function matchDiseases(
     const rawHybrid = mlProb !== undefined ? 0.60 * kbF1 + 0.40 * Math.min(1, mlProb * 2.2) : kbF1;
     const missingClassic = disease.coreSymptoms.filter((s) => !positiveSet.has(s));
     const emergencyPenalty = disease.urgency === "emergency" && missingClassic.length > 0 ? 0.72 : 1.0;
-    const penalized = Math.max(0.05, rawHybrid * emergencyPenalty - negatedCoreCount * 0.15);
+    const penalized = Math.max(0.05, rawHybrid * emergencyPenalty - negatedCoreCount * 0.15 - lessLikelyCount * 0.22);
     const matchScore = Math.min(95, Math.max(15, Math.round(penalized * 100)));
 
     const supportLevel: MatchedDiseaseResult["supportLevel"] =
@@ -409,23 +411,43 @@ export function runSymptomIntelligence(
     emergencyEvaluation.isEmergency
   );
 
+  // Layer 6: Validated Disease-to-Specialty Mapping
+  let suggestedSpecialtyId = "general-medicine";
+  let suggestedSpecialty = getSpecialtyDef("general-medicine").title;
   let suggestedDepartment = "General Medicine";
   const altDeptSet = new Set<string>();
+  const altSpecSet = new Set<string>();
 
   if (emergencyEvaluation.isEmergency) {
-    suggestedDepartment = "Emergency Center";
+    const emSpec = getSpecialtyDef("emergency");
+    suggestedSpecialtyId = emSpec.id;
+    suggestedSpecialty = emSpec.title;
+    suggestedDepartment = emSpec.hospitalDepartment;
   } else if (possibleConditions.length > 0) {
-    const firstRoutineDept = possibleConditions.find((c) => c.disease.department !== "Emergency Center")?.disease.department;
-    suggestedDepartment = firstRoutineDept ?? "General Medicine";
+    const primaryMatch =
+      possibleConditions.find((c) => c.disease.department !== "Emergency Center") ??
+      possibleConditions[0];
+    const specDef = getSpecialtyDef(primaryMatch.disease.specialtyId);
+    suggestedSpecialtyId = specDef.id;
+    suggestedSpecialty = specDef.title;
+    suggestedDepartment = specDef.hospitalDepartment;
+
+    for (const altId of primaryMatch.disease.alternativeSpecialtyIds ?? []) {
+      const altDef = getSpecialtyDef(altId);
+      if (altDef.id !== suggestedSpecialtyId && altDef.id !== "emergency") {
+        altSpecSet.add(altDef.title);
+        altDeptSet.add(altDef.hospitalDepartment);
+      }
+    }
     for (const res of possibleConditions) {
-      if (
-        res.disease.department !== suggestedDepartment &&
-        res.disease.department !== "Emergency Center"
-      ) {
-        altDeptSet.add(res.disease.department);
+      const resSpec = getSpecialtyDef(res.disease.specialtyId);
+      if (resSpec.id !== suggestedSpecialtyId && resSpec.id !== "emergency") {
+        altSpecSet.add(resSpec.title);
+        altDeptSet.add(resSpec.hospitalDepartment);
       }
     }
   }
+  const alternativeSpecialties = Array.from(altSpecSet).slice(0, 2);
   const alternativeDepartments = Array.from(altDeptSet).slice(0, 2);
 
   let explanation = "";
@@ -479,6 +501,9 @@ export function runSymptomIntelligence(
     cancerWarningFlagsDetected,
     possibleConditions,
     followUpQuestions,
+    suggestedSpecialtyId,
+    suggestedSpecialty,
+    alternativeSpecialties,
     suggestedDepartment,
     alternativeDepartments,
     explanation,

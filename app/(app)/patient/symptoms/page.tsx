@@ -80,6 +80,9 @@ interface AnalysisResult {
     insufficientInformation?: boolean;
     urgency: "emergency" | "urgent" | "routine";
     urgencyReason: string;
+    suggestedSpecialtyId?: string;
+    suggestedSpecialty?: string;
+    alternativeSpecialties?: string[];
     suggestedDepartment: string;
     alternativeDepartments: string[];
     possibleConditions?: MatchedConditionUI[];
@@ -104,6 +107,9 @@ interface AnalysisResult {
     };
     version: string;
   };
+  recommendedSpecialty?: string;
+  specialistAvailableInHospital?: boolean;
+  doctorRecommendationNote?: string | null;
   doctor: {
     id: string;
     name: string;
@@ -813,25 +819,25 @@ export default function SymptomCheckPage() {
             </Card>
           )}
 
-          {/* Recommended Department & Real Hospital Clinician */}
+          {/* Recommended Specialty & Real Hospital Clinician */}
           <div className="grid gap-4 sm:grid-cols-2">
             <Card>
               <CardHeader className="pb-2">
                 <CardTitle className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Recommended Specialty Department
+                  Recommended Medical Specialty
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-2">
                 <p className="font-serif text-2xl font-bold text-foreground">
-                  {r.analysis.suggestedDepartment}
+                  {r.recommendedSpecialty ?? r.analysis.suggestedSpecialty ?? r.analysis.suggestedDepartment}
                 </p>
                 <p className="text-xs text-muted-foreground leading-relaxed">
                   {r.analysis.explanation}
                 </p>
-                {r.analysis.alternativeDepartments.length > 0 && (
+                {(r.analysis.alternativeSpecialties?.length ?? 0) > 0 && (
                   <p className="text-xs text-muted-foreground pt-1">
                     <span className="font-semibold">Alternative specialties:</span>{" "}
-                    {r.analysis.alternativeDepartments.join(", ")}
+                    {r.analysis.alternativeSpecialties!.join(", ")}
                   </p>
                 )}
               </CardContent>
@@ -844,6 +850,11 @@ export default function SymptomCheckPage() {
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-3">
+                {r.doctorRecommendationNote && (
+                  <p className="rounded border border-info/30 bg-info/5 p-2.5 text-xs text-muted-foreground">
+                    {r.doctorRecommendationNote}
+                  </p>
+                )}
                 {r.doctor ? (
                   <>
                     <div>
@@ -858,7 +869,7 @@ export default function SymptomCheckPage() {
                     {r.analysis.urgency !== "emergency" ? (
                       <Link
                         href={`/patient/appointments?dept=${encodeURIComponent(
-                          r.analysis.suggestedDepartment
+                          r.doctor.department
                         )}`}
                         className="inline-flex h-9 items-center gap-1.5 rounded bg-primary px-4 text-xs font-semibold uppercase tracking-wider text-primary-foreground transition-colors hover:bg-primary/90"
                       >

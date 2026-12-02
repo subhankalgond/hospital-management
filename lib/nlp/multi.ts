@@ -69,6 +69,9 @@ export interface MultiSymptomAnalysis {
   severity?: ExtractedSymptom["severity"];
   urgency: "emergency" | "urgent" | "routine";
   urgencyReason: string;
+  suggestedSpecialtyId?: string;
+  suggestedSpecialty?: string;
+  alternativeSpecialties?: string[];
   suggestedDepartment: string;
   alternativeDepartments: string[];
   possibleConditions: MatchedCondition[];
@@ -220,6 +223,9 @@ export function analyzeSymptoms(
     severity,
     urgency,
     urgencyReason,
+    suggestedSpecialtyId: report.suggestedSpecialtyId,
+    suggestedSpecialty: report.suggestedSpecialty,
+    alternativeSpecialties: report.alternativeSpecialties,
     suggestedDepartment,
     alternativeDepartments,
     possibleConditions,

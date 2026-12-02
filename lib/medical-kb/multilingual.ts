@@ -268,6 +268,8 @@ const RAW_FUZZY_VOCAB: [string, string, string][] = [
   ["anxiety", "severe-anxiety", "Overwhelming anxiety, panic attacks, or constant worry"],
   ["depression", "depressed-mood", "Persistent sadness, hopelessness, or loss of interest"],
   ["fainting", "loss-of-consciousness", "Fainting or loss of consciousness"],
+  ["bleeding", "bleeding-general", "Abnormal bleeding"],
+  ["sweating", "sweating", "Sweating or cold sweats"],
 ];
 
 const FUZZY_LEXICON: FuzzyLexiconEntry[] = RAW_FUZZY_VOCAB.map(([term, symptomId, label]) => ({

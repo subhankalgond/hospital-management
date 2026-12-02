@@ -73,6 +73,10 @@ export interface DiseaseDefinition {
   alternativeNames?: string[];
   icd11: ICD11Reference;
   category: DiseaseCategory;
+  /** Canonical ID in MEDICAL_SPECIALTIES (e.g. "gastroenterology", "neurology") */
+  specialtyId: string;
+  /** Optional alternative specialty IDs */
+  alternativeSpecialtyIds?: string[];
   specialty: string;
   department: string;
   description: string;
@@ -80,6 +84,8 @@ export interface DiseaseDefinition {
   coreSymptoms: string[];
   /** Secondary or commonly accompanying symptoms */
   associatedSymptoms: string[];
+  /** Symptoms that make this condition less likely (distinguishing negatives) */
+  lessLikelyIf?: string[];
   /** Cancer warning signs relevant to this neoplasm, if applicable */
   cancerWarningSigns?: string[];
   urgency: "emergency" | "urgent" | "routine";
@@ -159,6 +165,9 @@ export interface MultiSymptomDiagnosisReport {
   }[];
   possibleConditions: MatchedDiseaseResult[];
   followUpQuestions: DynamicFollowUpQuestion[];
+  suggestedSpecialtyId: string;
+  suggestedSpecialty: string;
+  alternativeSpecialties: string[];
   suggestedDepartment: string;
   alternativeDepartments: string[];
   explanation: string;
