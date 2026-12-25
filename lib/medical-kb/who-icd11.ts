@@ -70,9 +70,10 @@ export async function whoFetchJson<T = Record<string, unknown>>(
   lang = "en"
 ): Promise<T> {
   const token = await getWhoAccessToken();
-  const target = urlOrPath.startsWith("http")
+  const target = (urlOrPath.startsWith("http")
     ? urlOrPath
-    : `${WHO_API_BASE}${urlOrPath.startsWith("/") ? "" : "/"}${urlOrPath}`;
+    : `${WHO_API_BASE}${urlOrPath.startsWith("/") ? "" : "/"}${urlOrPath}`
+  ).replace(/^http:\/\//i, "https://");
 
   const res = await fetch(target, {
     headers: {

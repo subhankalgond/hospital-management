@@ -55,7 +55,8 @@ async function getToken() {
 
 async function whoGet(uri) {
   const token = await getToken();
-  const res = await fetch(uri, {
+  const safeUri = uri.replace(/^http:\/\//i, "https://");
+  const res = await fetch(safeUri, {
     headers: {
       Authorization: `Bearer ${token}`,
       "API-Version": "v2",
