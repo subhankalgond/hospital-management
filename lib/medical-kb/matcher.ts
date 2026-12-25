@@ -24,6 +24,8 @@ import {
 const SYMPTOM_BY_ID = new Map(GLOBAL_SYMPTOMS.map((s) => [s.id, s]));
 
 const NEGATION_CUES = /\b(no|not|without|denies?|never|n't|don'?t have|do not have|does not have|no signs? of|free of|absent)\b/i;
+const HISTORICAL_CUES = /\b(previously|used to have|last\s+(month|year|week)|months?\s+ago|years?\s+ago|in the past|resolved|earlier in life)\b/i;
+const POSSIBLE_CUES = /\b(maybe|might have|could it be|worried about|afraid (i|of)|wondering if|possibility of|suspected)\b/i;
 const CLAUSE_SPLIT = /[,;.!\n]|\band\b|\balong with\b|\bwith\b|\bbut\b|\balso\b|\bas well as\b|\bplus\b|-{2,}/i;
 const DURATION_RE = /\b(since|for|from)\s+(this\s+)?(morning|evening|afternoon|night|yesterday|today|a few hours|few hours|two days|three days|four days|five days|\d+\s*(day|days|week|weeks|month|months|hour|hours)\b[^,;.]*?)/i;
 const SEVERITY_WORDS: [RegExp, "mild" | "moderate" | "severe"][] = [
@@ -105,10 +107,13 @@ export function extractSymptoms(
     name: string;
     text: string;
     negated: boolean;
+    status?: "present" | "absent" | "historical" | "possible";
     duration?: string;
     severity?: "mild" | "moderate" | "severe";
   }[];
   negated: string[];
+  historical: string[];
+  possible: string[];
   multilingual: ReturnType<typeof normalizeMultilingualInput>;
 } {
   const multilingual = normalizeMultilingualInput(transcript || "");
@@ -117,10 +122,13 @@ export function extractSymptoms(
     name: string;
     text: string;
     negated: boolean;
+    status?: "present" | "absent" | "historical" | "possible";
     duration?: string;
     severity?: "mild" | "moderate" | "severe";
   }[] = [];
   const negated: string[] = [];
+  const historical: string[] = [];
+  const possible: string[] = [];
 
   const raw = multilingual.normalizedEnglishText;
   const sentences = raw.split(/[.!?;\n]+/).map((s) => s.trim()).filter(Boolean);
@@ -134,6 +142,8 @@ export function extractSymptoms(
 
   for (const clause of clauses) {
     const isNeg = NEGATION_CUES.test(clause);
+    const isHist = !isNeg && HISTORICAL_CUES.test(clause);
+    const isPoss = !isNeg && !isHist && POSSIBLE_CUES.test(clause);
     const durationMatch = clause.match(DURATION_RE);
     const severityMatch = SEVERITY_WORDS.find(([re]) => re.test(clause));
 
@@ -141,6 +151,10 @@ export function extractSymptoms(
       if (sym.regexPattern.test(clause)) {
         if (isNeg) {
           if (!negated.includes(sym.id)) negated.push(sym.id);
+        } else if (isHist) {
+          if (!historical.includes(sym.id)) historical.push(sym.id);
+        } else if (isPoss) {
+          if (!possible.includes(sym.id)) possible.push(sym.id);
         } else {
           if (!extracted.some((e) => e.id === sym.id)) {
             extracted.push({
@@ -148,6 +162,7 @@ export function extractSymptoms(
               name: sym.patientFriendlyName,
               text: clause,
               negated: false,
+              status: "present",
               duration: durationMatch ? durationMatch[0].trim() : undefined,
               severity: severityMatch ? severityMatch[1] : undefined,
             });
@@ -183,7 +198,7 @@ export function extractSymptoms(
     }
   }
 
-  return { extracted, negated, multilingual };
+  return { extracted, negated, historical, possible, multilingual };
 }
 
 export function evaluateEmergencyTriage(positiveSymptomIds: string[]): EmergencyEvaluation {
@@ -266,10 +281,10 @@ export function matchDiseases(
 
     const supportLevel: MatchedDiseaseResult["supportLevel"] =
       matchedCore.length >= 2 && matchScore >= 60
-        ? "Strong Pattern Match"
+        ? "Strong symptom match"
         : totalMatchedCount >= 2 || matchScore >= 40
-          ? "Moderate Clinical Support"
-          : "Preliminary Overlap";
+          ? "Moderate symptom match"
+          : "Limited symptom match";
     const matchedLabels = [...matchedCore, ...matchedAssociated].map(
       (id) => SYMPTOM_BY_ID.get(id)?.patientFriendlyName ?? id
     );
@@ -314,7 +329,7 @@ export function matchDiseases(
       (r) => r.matchedCoreSymptoms.length + r.matchedAssociatedSymptoms.length >= 2
     );
     if (multiMatch.length > 0) {
-      return multiMatch.slice(0, 3);
+      return multiMatch.slice(0, 5);
     }
   }
 
@@ -384,7 +399,7 @@ export function runSymptomIntelligence(
     negatedSymptomIds?: string[];
   }
 ): MultiSymptomDiagnosisReport {
-  const { extracted, negated, multilingual } = extractSymptoms(transcript, explicitChips);
+  const { extracted, negated, historical, possible, multilingual } = extractSymptoms(transcript, explicitChips);
   const extraNegated = options?.negatedSymptomIds ?? [];
   const allNegated = Array.from(new Set([...negated, ...extraNegated]));
   const negatedSet = new Set(allNegated);
@@ -497,6 +512,8 @@ export function runSymptomIntelligence(
     insufficientInformation,
     extractedSymptoms: filteredExtracted,
     negatedSymptoms: allNegated,
+    historicalSymptoms: historical,
+    possibleMentionedSymptoms: possible,
     emergencyEvaluation,
     cancerWarningFlagsDetected,
     possibleConditions,

@@ -99,7 +99,7 @@ export interface DiseaseDefinition {
 export interface MatchedDiseaseResult {
   disease: DiseaseDefinition;
   /** Calibrated evidence support label — never a fake diagnostic certainty */
-  supportLevel: "Strong Pattern Match" | "Moderate Clinical Support" | "Preliminary Overlap";
+  supportLevel: "Strong symptom match" | "Moderate symptom match" | "Limited symptom match";
   /** Combined ML + clinical overlap ranking score (0..100) for sorting only */
   matchScore: number;
   /** Calibrated ML probability from LogisticRegression (0..1), if available */
@@ -153,9 +153,12 @@ export interface MultiSymptomDiagnosisReport {
     name: string;
     text: string;
     negated: boolean;
+    status?: "present" | "absent" | "historical" | "possible";
     duration?: string;
     severity?: "mild" | "moderate" | "severe";
   }[];
+  historicalSymptoms?: string[];
+  possibleMentionedSymptoms?: string[];
   negatedSymptoms: string[];
   emergencyEvaluation: EmergencyEvaluation;
   cancerWarningFlagsDetected: {

@@ -8,6 +8,21 @@ import { recordAudit } from "@/lib/server/audit";
 import { analyzeSymptoms, ANALYSIS_DISCLAIMER } from "@/lib/nlp/multi";
 import { getSpecialtyDef } from "@/lib/medical-kb";
 
+/** Per-account sliding-window rate limiter (max 30 assessments / 60s) */
+const rateLimitBuckets = new Map<string, number[]>();
+function isRateLimited(accountId: string): boolean {
+  const now = Date.now();
+  const windowMs = 60_000;
+  const recent = (rateLimitBuckets.get(accountId) ?? []).filter((t) => now - t < windowMs);
+  if (recent.length >= 30) {
+    rateLimitBuckets.set(accountId, recent);
+    return true;
+  }
+  recent.push(now);
+  rateLimitBuckets.set(accountId, recent);
+  return false;
+}
+
 /**
  * POST /api/symptom-assessments
  * Body: { transcript, inputMode?, patientId? }
@@ -21,6 +36,10 @@ export async function POST(req: Request) {
   const guard = await requireAccount();
   if ("response" in guard) return guard.response;
   const account = guard.account;
+
+  if (isRateLimited(account.id)) {
+    return apiError("Too many symptom assessment requests. Please wait a minute and try again.", 429);
+  }
 
   const body = await readJson<{
     transcript?: string;

@@ -40,7 +40,7 @@ export interface MatchedConditionUI {
   department: string;
   specialty?: string;
   urgency: "emergency" | "urgent" | "routine";
-  supportLevel?: "Strong Pattern Match" | "Moderate Clinical Support" | "Preliminary Overlap";
+  supportLevel?: "Strong symptom match" | "Moderate symptom match" | "Limited symptom match";
   description: string;
   whyConsidered?: string;
   matchScore: number;
@@ -659,7 +659,7 @@ export default function SymptomCheckPage() {
                           )}
                           {cond.supportLevel && (
                             <Badge
-                              variant={cond.supportLevel === "Strong Pattern Match" ? "default" : "outline"}
+                              variant={cond.supportLevel === "Strong symptom match" ? "default" : "outline"}
                               className="text-xs"
                             >
                               {cond.supportLevel}

@@ -847,7 +847,7 @@ export const GLOBAL_DISEASES: DiseaseDefinition[] = [
     department: "Endocrinology",
     description: "Metabolic disorder characterized by chronic hyperglycemia due to insulin resistance or absolute autoimmune insulin deficiency, presenting with the 3 Ps (polyuria, polydipsia, polyphagia).",
     coreSymptoms: ["polyuria-polydipsia", "unexplained-weight-loss", "fatigue-profound"],
-    associatedSymptoms: ["blurred-vision", "non-healing-sore", "nausea-vomiting"],
+    associatedSymptoms: ["visual-disturbances", "non-healing-sore", "nausea-vomiting"],
     urgency: "urgent",
     nextSteps: "Immediate capillary blood glucose, fasting plasma glucose, HbA1c testing, and urine ketones assessment. Initiate glycemic management under Endocrinologist guidance.",
     sources: [MEDICAL_SOURCES.WHO_ICD11, MEDICAL_SOURCES.MEDLINE_PLUS],

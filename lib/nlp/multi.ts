@@ -30,7 +30,7 @@ export interface MatchedCondition {
   department: string;
   specialty?: string;
   urgency: "emergency" | "urgent" | "routine";
-  supportLevel?: "Strong Pattern Match" | "Moderate Clinical Support" | "Preliminary Overlap";
+  supportLevel?: "Strong symptom match" | "Moderate symptom match" | "Limited symptom match";
   description: string;
   whyConsidered?: string;
   matchScore: number;
@@ -65,6 +65,8 @@ export interface MultiSymptomAnalysis {
   insufficientInformation?: boolean;
   symptoms: ExtractedSymptom[];
   negated: string[];
+  historical?: string[];
+  possibleMentioned?: string[];
   duration?: string;
   severity?: ExtractedSymptom["severity"];
   urgency: "emergency" | "urgent" | "routine";
@@ -219,6 +221,8 @@ export function analyzeSymptoms(
     insufficientInformation: report.insufficientInformation,
     symptoms,
     negated: report.negatedSymptoms,
+    historical: report.historicalSymptoms,
+    possibleMentioned: report.possibleMentionedSymptoms,
     duration,
     severity,
     urgency,

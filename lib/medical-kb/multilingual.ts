@@ -72,8 +72,8 @@ const URDU_SPECIFIC_CHARS = /[\u0679\u067E\u0686\u0688\u0691\u0698\u06AF\u06BA\u
 const MARATHI_MARKERS = /\b(aahe|ahe|nahi|mala|khup|dukhate|taap|dokyat)\b|आहे|मला|खूप|डोके|ताप/i;
 
 const ROMANIZED_MARKERS: [RegExp, SupportedLanguage][] = [
-  [/\b(muje|mujhe|bukhar|bukhaar|dard|sar\s*dard|pet\s*me|ulti|khansi|kamzori|chakkar|saans|din\s*se|ho\s*rahi|hai|nahi)\b/i, "hi"],
-  [/\b(nange|nanage|tale\s*novu|novu|jwara|jvara|mattu|ide|illa|hotte|kemmu|vaanti|sustu|galinda|usirata)\b/i, "kn"],
+  [/\b(muje|mujhe|bukhar|bukhaar|dard|sar\s*dard|sir\s*novu|pet\s*me|ulti|khansi|kamzori|chakkar|saans|din\s*se|ho\s*rahi|hai|nahi)\b/i, "hi"],
+  [/\b(nange|nanage|th?ale\s*no+vu|taleyalli\s*no+vu|no+vu|jwara|jvara|mattu|ide|illa|hotte|kemmu|vaanti|sustu|tumba|galinda|usirata)\b/i, "kn"],
   [/\b(tabiyat|seene\s*mein|sar\s*mein|saans\s*phool|kamzori|thakan|chakar)\b/i, "ur"],
   [/\b(kaichal|thalai\s*vali|vayiru\s*vali|irumal|mootchu|sornthu|illai)\b/i, "ta"],
   [/\b(jwaram|tala\s*noppi|kadupu\s*noppi|daggu|vaantulu|ledu)\b/i, "te"],
@@ -146,7 +146,7 @@ const MULTILINGUAL_SYNONYM_MAP: [RegExp, string, SupportedLanguage][] = [
   // Chills / shivering
   [/ठंड\s*लगना|कंपकंपी|ಚಳಿ|نಡುಕ|سردی|قشعريرة|குளிர்|చలి|തണുപ്പ്|শীত|\b(thand\s*lagna|kampkampi|chali|naduka|sardi)\b/gi, " chills ", "hi"],
   // Headache
-  [/सिर\s*दर्द|सर\s*दर्द|माथा\s*दर्द|डोकं\s*दुखणे|डोकेदुखी|ತಲೆನೋವು|ತಲೆ\s*ನೋವು|سر\s*درد|صداع|தலை\s*வலி|తల\s*నొప్పి|തലവേദന|মাথা\s*ব্যথা|\b(sar\s*dard|sir\s*dard|sardard|tale\s*novu|talenovu|thalai\s*vali|tala\s*noppi|thalavedana|matha\s*byatha|dokedukhi|suda)\b/gi, " headache ", "hi"],
+  [/सिर\s*दर्द|सर\s*दर्द|माथा\s*दर्द|डोकं\s*दुखणे|डोकेदुखी|ತಲೆನೋವು|ತಲೆ\s*ನೋವು|ತಲೆಯಲ್ಲಿ\s*ನೋವು|سر\s*درد|صداع|தலை\s*வலி|తల\s*నొప్పి|തലവേദന|মাথা\s*ব্যথা|\b(sar\s*dard|sir\s*dard|sir\s*no+vu|sardard|th?ale\s*no+vu|th?aleno+vu|taleyalli\s*no+vu|thalai\s*vali|tala\s*noppi|thalavedana|matha\s*byatha|dokedukhi|suda)\b/gi, " headache ", "hi"],
   // Pain behind eyes
   [/आंखों\s*के\s*पीछे\s*दर्द|कಣ್ಣಿನ\s*ಹಿಂದೆ\s*ನೋವು|آنکھوں\s*کے\s*پیچھے\s*درد|\b(aankhon\s*ke\s*peeche\s*dard|kannina\s*hinde\s*novu)\b/gi, " pain behind the eyes ", "hi"],
   // Body ache
@@ -166,7 +166,7 @@ const MULTILINGUAL_SYNONYM_MAP: [RegExp, string, SupportedLanguage][] = [
   // Chest pain
   [/सीने\s*में\s*दर्द|छाती\s*में\s*दर्द|छातित\s*दुखणे|ಎದೆ\s*ನೋವು|سینے\s*میں\s*درد|ألم\s*في\s*الصدر|நெஞ்சு\s*வலி|ఛాతీ\s*నొప్పి|നെഞ്ചുവേദന|বুকে\s*ব্যথা|\b(seene\s*(me|mein)?\s*dard|chhati\s*(me|mein)?\s*dard|ede\s*novu|edenovu|nenju\s*vali|chati\s*noppi|buke\s*byatha)\b/gi, " chest pain ", "hi"],
   // Dizziness
-  [/चक्कर|चक्कर\s*आना|तळे|ತಲೆ\s*ಸುತ್ತು|چکر|دوخة|دوار|தலை\s*சுற்றல்|తల\s*తిరగడం|തലകറക്കം|মাথা\s*ঘোरा|\b(chakkar|chakar|tale\s*suttu|tala\s*suthu|thalai\s*sutral)\b/gi, " dizziness ", "hi"],
+  [/चक्कर|चक्कर\s*आना|तळे|ತಲೆ\s*ಸುತ್ತು|ತಲೆ\s*ತಿರುಗುವುದು|چکر|دوخة|دوار|தலை\s*சுற்றல்|తల\s*తిరగడం|തലകറക്കം|মাথা\s*ঘোरा|\b(chakkar|chakar|tale\s*suttu|tala\s*suthu|thalai\s*sutral|head\s*(is\s*)?spinning)\b/gi, " dizziness ", "hi"],
   // Skin rash
   [/दाने|खुजली|चकत्ते|ಚರ್ಮದ\s*ದದ್ದು|ತುರಿಕೆ|خارش|طفح\s*جلدي|தோல்\s*அரிப்பு|దద్దుర్లు|ചൊറിച്ചിൽ|চুলকানি|\b(khujli|daane|chaktte|daddu|turike|kharish|chulkani)\b/gi, " skin rash ", "hi"],
   // Joint pain
@@ -289,7 +289,7 @@ const STOPWORDS = new Set([
   // Regional pronouns / auxiliaries / postpositions
   "muje", "mujhe", "nange", "nanage", "mala", "rahi", "raha", "rahe", "hai", "hain",
   "ide", "illa", "aahe", "ahe", "nahi", "nahin", "mattu", "aur", "bhi", "par",
-  "din", "dina", "mein", "kar", "lag", "hona", "ho", "mere", "meri", "mera",
+  "din", "dina", "mein", "kar", "lag", "hona", "ho", "mere", "meri", "mera", "tumba",
 ]);
 
 /**
