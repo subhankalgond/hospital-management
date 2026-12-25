@@ -397,6 +397,8 @@ export function runSymptomIntelligence(
     mlProbabilities?: Record<string, number>;
     modelVersion?: string;
     negatedSymptomIds?: string[];
+    patientAge?: number;
+    medicalHistory?: string[];
   }
 ): MultiSymptomDiagnosisReport {
   const { extracted, negated, historical, possible, multilingual } = extractSymptoms(transcript, explicitChips);
@@ -426,18 +428,59 @@ export function runSymptomIntelligence(
     emergencyEvaluation.isEmergency
   );
 
-  // Layer 6: Validated Disease-to-Specialty Mapping
+  // Layer 6: Validated Disease-to-Specialty & Clinical Referral Logic
   let suggestedSpecialtyId = "general-medicine";
   let suggestedSpecialty = getSpecialtyDef("general-medicine").title;
-  let suggestedDepartment = "General Medicine";
+  let suggestedDepartment = getSpecialtyDef("general-medicine").hospitalDepartment;
   const altDeptSet = new Set<string>();
   const altSpecSet = new Set<string>();
+  let preferGeneralPhysicianFirst = false;
+  let reasonForRecommendation = "";
+  let whyAppropriate = "";
+  let consultationUrgency: "emergency" | "urgent" | "routine" = "routine";
+
+  const isPediatricPatient = options?.patientAge !== undefined && options.patientAge < 18;
+  const hasSpecificMultiSymptomPattern =
+    positiveSymptomIds.length >= 2 &&
+    possibleConditions.length > 0 &&
+    possibleConditions[0].supportLevel !== "Limited symptom match";
 
   if (emergencyEvaluation.isEmergency) {
     const emSpec = getSpecialtyDef("emergency");
     suggestedSpecialtyId = emSpec.id;
     suggestedSpecialty = emSpec.title;
-    suggestedDepartment = emSpec.hospitalDepartment;
+    suggestedDepartment = "Emergency Center";
+    consultationUrgency = "emergency";
+    reasonForRecommendation = emergencyEvaluation.reasons.join(" ");
+    whyAppropriate = "Emergency red-flag symptoms override routine specialist appointments; immediate stabilization is required.";
+  } else if (isPediatricPatient) {
+    const pedSpec = getSpecialtyDef("pediatrics");
+    suggestedSpecialtyId = pedSpec.id;
+    suggestedSpecialty = pedSpec.title;
+    suggestedDepartment = pedSpec.hospitalDepartment;
+    consultationUrgency = cancerWarningFlagsDetected.length > 0 || possibleConditions[0]?.urgency === "urgent" ? "urgent" : "routine";
+    reasonForRecommendation = `Patient age (${options?.patientAge} years) indicates pediatric care.`;
+    whyAppropriate = pedSpec.description;
+  } else if (!hasSpecificMultiSymptomPattern && cancerWarningFlagsDetected.length === 0) {
+    const gpSpec = getSpecialtyDef("general-medicine");
+    suggestedSpecialtyId = gpSpec.id;
+    suggestedSpecialty = gpSpec.title;
+    suggestedDepartment = gpSpec.hospitalDepartment;
+    preferGeneralPhysicianFirst = true;
+    consultationUrgency = "routine";
+    reasonForRecommendation =
+      positiveSymptomIds.length <= 1
+        ? "Only a single or nonspecific symptom was reported."
+        : "Reported symptoms do not yet point strongly to a single organ-system subspecialty.";
+    whyAppropriate =
+      "A General Physician provides comprehensive initial evaluation, baseline investigations, and targeted specialist referral if needed.";
+    if (possibleConditions.length > 0) {
+      const altSpec = getSpecialtyDef(possibleConditions[0].disease.specialtyId);
+      if (altSpec.id !== "general-medicine" && altSpec.id !== "emergency") {
+        altSpecSet.add(altSpec.title);
+        altDeptSet.add(altSpec.hospitalDepartment);
+      }
+    }
   } else if (possibleConditions.length > 0) {
     const primaryMatch =
       possibleConditions.find((c) => c.disease.department !== "Emergency Center") ??
@@ -446,6 +489,13 @@ export function runSymptomIntelligence(
     suggestedSpecialtyId = specDef.id;
     suggestedSpecialty = specDef.title;
     suggestedDepartment = specDef.hospitalDepartment;
+    consultationUrgency =
+      cancerWarningFlagsDetected.length > 0 || primaryMatch.urgency === "urgent"
+        ? "urgent"
+        : "routine";
+    preferGeneralPhysicianFirst = specDef.id === "general-medicine";
+    reasonForRecommendation = `Multi-symptom combination aligns with ${primaryMatch.disease.name} (${primaryMatch.supportLevel}).`;
+    whyAppropriate = specDef.description;
 
     for (const altId of primaryMatch.disease.alternativeSpecialtyIds ?? []) {
       const altDef = getSpecialtyDef(altId);
@@ -464,6 +514,12 @@ export function runSymptomIntelligence(
   }
   const alternativeSpecialties = Array.from(altSpecSet).slice(0, 2);
   const alternativeDepartments = Array.from(altDeptSet).slice(0, 2);
+
+  if (!reasonForRecommendation) {
+    const gpSpec = getSpecialtyDef("general-medicine");
+    reasonForRecommendation = "Initial clinical evaluation is recommended for your reported symptoms.";
+    whyAppropriate = gpSpec.description;
+  }
 
   let explanation = "";
   if (emergencyEvaluation.isEmergency) {
@@ -523,6 +579,13 @@ export function runSymptomIntelligence(
     alternativeSpecialties,
     suggestedDepartment,
     alternativeDepartments,
+    doctorRecommendation: {
+      specialtyName: suggestedSpecialty,
+      reasonForRecommendation,
+      whyAppropriate,
+      preferGeneralPhysicianFirst,
+      consultationUrgency,
+    },
     explanation,
     disclaimer,
     kbMetadata: {

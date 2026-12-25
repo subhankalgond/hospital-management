@@ -76,6 +76,13 @@ export interface MultiSymptomAnalysis {
   alternativeSpecialties?: string[];
   suggestedDepartment: string;
   alternativeDepartments: string[];
+  doctorRecommendation?: {
+    specialtyName: string;
+    reasonForRecommendation: string;
+    whyAppropriate: string;
+    preferGeneralPhysicianFirst: boolean;
+    consultationUrgency: "emergency" | "urgent" | "routine";
+  };
   possibleConditions: MatchedCondition[];
   cancerWarningsDetected?: { symptomId: string; warningName: string; advice: string }[];
   followUpQuestions: FollowUpQuestion[];
@@ -93,7 +100,8 @@ export interface MultiSymptomAnalysis {
 export function analyzeSymptoms(
   input: string,
   explicitSymptoms?: string[],
-  negatedSymptomIds?: string[]
+  negatedSymptomIds?: string[],
+  patientContext?: { patientAge?: number; medicalHistory?: string[] }
 ): MultiSymptomAnalysis {
   const raw = (input || "").trim();
 
@@ -117,6 +125,8 @@ export function analyzeSymptoms(
     mlProbabilities: mlProbMap,
     modelVersion: modelArtifact?.version,
     negatedSymptomIds,
+    patientAge: patientContext?.patientAge,
+    medicalHistory: patientContext?.medicalHistory,
   });
 
   const symptoms: ExtractedSymptom[] = report.extractedSymptoms.map((e) => ({
@@ -232,6 +242,7 @@ export function analyzeSymptoms(
     alternativeSpecialties: report.alternativeSpecialties,
     suggestedDepartment,
     alternativeDepartments,
+    doctorRecommendation: report.doctorRecommendation,
     possibleConditions,
     cancerWarningsDetected: report.cancerWarningFlagsDetected,
     followUpQuestions: report.followUpQuestions,

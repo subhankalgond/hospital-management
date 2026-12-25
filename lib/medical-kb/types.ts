@@ -173,6 +173,13 @@ export interface MultiSymptomDiagnosisReport {
   alternativeSpecialties: string[];
   suggestedDepartment: string;
   alternativeDepartments: string[];
+  doctorRecommendation: {
+    specialtyName: string;
+    reasonForRecommendation: string;
+    whyAppropriate: string;
+    preferGeneralPhysicianFirst: boolean;
+    consultationUrgency: "emergency" | "urgent" | "routine";
+  };
   explanation: string;
   disclaimer: string;
   kbMetadata: {

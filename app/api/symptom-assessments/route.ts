@@ -1,8 +1,13 @@
 export const dynamic = "force-dynamic";
 
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray, ne } from "drizzle-orm";
 import { getDb } from "@/db";
-import { symptomAssessments, doctors as doctorsT } from "@/db/schema";
+import {
+  symptomAssessments,
+  doctors as doctorsT,
+  patients as patientsT,
+  appointments as appointmentsT,
+} from "@/db/schema";
 import { json, apiError, readJson, newId, requireAccount } from "@/lib/server/api";
 import { recordAudit } from "@/lib/server/audit";
 import { analyzeSymptoms, ANALYSIS_DISCLAIMER } from "@/lib/nlp/multi";
@@ -79,8 +84,36 @@ export async function POST(req: Request) {
     return apiError("No patient profile linked to this account.", 403);
   }
 
+  // 0. Fetch patient age & medical history from Supabase if linked
+  let patientAge: number | undefined;
+  let medicalHistory: string[] | undefined;
+  if (targetPatientId) {
+    try {
+      const db = await getDb();
+      const [pat] = await db
+        .select({ dob: patientsT.dob, conditions: patientsT.conditions })
+        .from(patientsT)
+        .where(eq(patientsT.id, targetPatientId));
+      if (pat?.dob) {
+        const birth = new Date(pat.dob);
+        if (!Number.isNaN(birth.getTime())) {
+          const diffMs = Date.now() - birth.getTime();
+          patientAge = Math.max(0, Math.floor(diffMs / (365.25 * 24 * 60 * 60 * 1000)));
+        }
+      }
+      if (Array.isArray(pat?.conditions)) {
+        medicalHistory = pat.conditions.map(String);
+      }
+    } catch {
+      /* non-fatal */
+    }
+  }
+
   // 1. analyze with multilingual + ML + WHO ICD-11 clinical intelligence engine
-  const analysis = analyzeSymptoms(transcript, rawSymptoms, rawNegated);
+  const analysis = analyzeSymptoms(transcript, rawSymptoms, rawNegated, {
+    patientAge,
+    medicalHistory,
+  });
 
   // 2. Validated Disease-to-Specialty -> Real Doctor Database Lookup
   const specDef = getSpecialtyDef(analysis.suggestedSpecialtyId);
@@ -122,17 +155,65 @@ export async function POST(req: Request) {
     (a: typeof doctorsT.$inferSelect, b: typeof doctorsT.$inferSelect) =>
       b.rating - a.rating || b.experienceYears - a.experienceYears
   );
-  const recommended = sortedDocs[0] ?? null;
-  const availableDoctors = sortedDocs.slice(0, 4).map((d) => ({
-    id: d.id,
-    name: d.name,
-    specialty: d.specialty,
-    department: d.department,
-    qualification: d.qualification,
-    room: d.room,
-    experienceYears: d.experienceYears,
-    rating: d.rating,
-  }));
+  const topDocs = sortedDocs.slice(0, 4);
+
+  // Query today's booked appointments for these doctors to compute real available slots
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const bookedByDoctor = new Map<string, Set<string>>();
+  if (topDocs.length > 0 && analysis.urgency !== "emergency") {
+    try {
+      const db = await getDb();
+      const appts = await db
+        .select({ doctorId: appointmentsT.doctorId, time: appointmentsT.time })
+        .from(appointmentsT)
+        .where(
+          and(
+            inArray(appointmentsT.doctorId, topDocs.map((d) => d.id)),
+            eq(appointmentsT.date, todayIso),
+            ne(appointmentsT.status, "cancelled")
+          )
+        );
+      for (const a of appts) {
+        const s = bookedByDoctor.get(a.doctorId) ?? new Set<string>();
+        s.add(a.time);
+        bookedByDoctor.set(a.doctorId, s);
+      }
+    } catch {
+      /* non-fatal */
+    }
+  }
+
+  const shiftSlots = (shift: string): string[] => {
+    if (shift === "evening") return ["14:00", "14:30", "15:00", "16:00", "16:30", "17:00"];
+    if (shift === "night") return ["19:00", "19:30", "20:00", "20:30", "21:00"];
+    return ["09:00", "09:30", "10:00", "10:30", "11:00", "11:30"];
+  };
+
+  const consultationFeeInr = process.env.APPOINTMENT_FEE_INR
+    ? Number(process.env.APPOINTMENT_FEE_INR)
+    : 500;
+
+  const mapDoc = (d: typeof doctorsT.$inferSelect) => {
+    const taken = bookedByDoctor.get(d.id) ?? new Set<string>();
+    const availableSlotsToday = shiftSlots(d.shift).filter((t) => !taken.has(t)).slice(0, 4);
+    return {
+      id: d.id,
+      name: d.name,
+      specialty: d.specialty,
+      department: d.department,
+      qualification: d.qualification,
+      room: d.room,
+      experienceYears: d.experienceYears,
+      rating: d.rating,
+      shift: d.shift,
+      availableSlotsToday,
+      consultationFeeInr: Number.isFinite(consultationFeeInr) ? consultationFeeInr : null,
+    };
+  };
+
+  const availableDoctors = topDocs.map(mapDoc);
+  const recommended = topDocs[0] ?? null;
+  const recommendedMapped = availableDoctors[0] ?? null;
 
   const id = newId("SA-", 6);
   try {
@@ -178,17 +259,7 @@ export async function POST(req: Request) {
       recommendedSpecialty: specDef.title,
       specialistAvailableInHospital,
       doctorRecommendationNote,
-      doctor: recommended
-        ? {
-            id: recommended.id,
-            name: recommended.name,
-            specialty: recommended.specialty,
-            department: recommended.department,
-            qualification: recommended.qualification,
-            room: recommended.room,
-            experienceYears: recommended.experienceYears,
-          }
-        : null,
+      doctor: recommendedMapped,
       availableDoctors,
       disclaimer: ANALYSIS_DISCLAIMER,
     },

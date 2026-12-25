@@ -63,6 +63,9 @@ export interface AvailableDoctorUI {
   room: string;
   experienceYears: number;
   rating?: number;
+  shift?: string;
+  availableSlotsToday?: string[];
+  consultationFeeInr?: number | null;
 }
 
 interface AnalysisResult {
@@ -85,6 +88,13 @@ interface AnalysisResult {
     alternativeSpecialties?: string[];
     suggestedDepartment: string;
     alternativeDepartments: string[];
+    doctorRecommendation?: {
+      specialtyName: string;
+      reasonForRecommendation: string;
+      whyAppropriate: string;
+      preferGeneralPhysicianFirst: boolean;
+      consultationUrgency: "emergency" | "urgent" | "routine";
+    };
     possibleConditions?: MatchedConditionUI[];
     cancerWarningsDetected?: { symptomId: string; warningName: string; advice: string }[];
     symptoms: { id?: string; name: string; negated: boolean; text: string; duration?: string }[];
@@ -110,15 +120,7 @@ interface AnalysisResult {
   recommendedSpecialty?: string;
   specialistAvailableInHospital?: boolean;
   doctorRecommendationNote?: string | null;
-  doctor: {
-    id: string;
-    name: string;
-    specialty: string;
-    department: string;
-    qualification: string;
-    room: string;
-    experienceYears: number;
-  } | null;
+  doctor: AvailableDoctorUI | null;
   availableDoctors?: AvailableDoctorUI[];
   disclaimer: string;
 }
@@ -908,21 +910,52 @@ export default function SymptomCheckPage() {
             </Card>
           )}
 
-          {/* Recommended Specialty & Real Hospital Clinician */}
+          {/* Recommended Doctor & Real Hospital Clinician */}
           <div className="grid gap-4 sm:grid-cols-2">
             <Card>
               <CardHeader className="pb-2">
-                <CardTitle className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Recommended Medical Specialty
-                </CardTitle>
+                <div className="flex items-center justify-between gap-2">
+                  <CardTitle className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Recommended Doctor Specialty
+                  </CardTitle>
+                  <Badge
+                    variant={
+                      (r.analysis.doctorRecommendation?.consultationUrgency ?? r.analysis.urgency) === "emergency"
+                        ? "destructive"
+                        : (r.analysis.doctorRecommendation?.consultationUrgency ?? r.analysis.urgency) === "urgent"
+                          ? "warning"
+                          : "outline"
+                    }
+                    className="uppercase text-[10px]"
+                  >
+                    {r.analysis.doctorRecommendation?.consultationUrgency ?? r.analysis.urgency} consultation
+                  </Badge>
+                </div>
               </CardHeader>
-              <CardContent className="space-y-2">
+              <CardContent className="space-y-2.5">
                 <p className="font-serif text-2xl font-bold text-foreground">
-                  {r.recommendedSpecialty ?? r.analysis.suggestedSpecialty ?? r.analysis.suggestedDepartment}
+                  {r.analysis.doctorRecommendation?.specialtyName ??
+                    r.recommendedSpecialty ??
+                    r.analysis.suggestedSpecialty ??
+                    r.analysis.suggestedDepartment}
                 </p>
-                <p className="text-xs text-muted-foreground leading-relaxed">
-                  {r.analysis.explanation}
-                </p>
+                {r.analysis.doctorRecommendation?.reasonForRecommendation && (
+                  <p className="text-xs text-foreground/90 leading-relaxed">
+                    <span className="font-semibold">Reason: </span>
+                    {r.analysis.doctorRecommendation.reasonForRecommendation}
+                  </p>
+                )}
+                {r.analysis.doctorRecommendation?.whyAppropriate && (
+                  <p className="text-xs text-muted-foreground leading-relaxed">
+                    <span className="font-semibold text-foreground">Why appropriate: </span>
+                    {r.analysis.doctorRecommendation.whyAppropriate}
+                  </p>
+                )}
+                {r.analysis.doctorRecommendation?.preferGeneralPhysicianFirst && (
+                  <p className="rounded border border-info/30 bg-info/5 p-2 text-xs text-muted-foreground">
+                    An initial <strong className="text-foreground">General Physician</strong> consultation is preferable to evaluate nonspecific symptoms before specialist referral.
+                  </p>
+                )}
                 {(r.analysis.alternativeSpecialties?.length ?? 0) > 0 && (
                   <p className="text-xs text-muted-foreground pt-1">
                     <span className="font-semibold">Alternative specialties:</span>{" "}
@@ -935,7 +968,7 @@ export default function SymptomCheckPage() {
             <Card>
               <CardHeader className="pb-2">
                 <CardTitle className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  Recommended Clinician
+                  Available Hospital Clinician (CarePulse DB)
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-3">
@@ -951,10 +984,29 @@ export default function SymptomCheckPage() {
                         {r.doctor.name}
                       </p>
                       <p className="text-xs text-muted-foreground mt-0.5">
-                        {r.doctor.specialty} · {r.doctor.qualification} · Room {r.doctor.room} ·{" "}
+                        {r.doctor.specialty} · {r.doctor.department} · {r.doctor.qualification} · Room {r.doctor.room} ·{" "}
                         {r.doctor.experienceYears} yrs experience
                       </p>
+                      {typeof r.doctor.consultationFeeInr === "number" && (
+                        <p className="text-xs font-medium text-foreground mt-1">
+                          Consultation Fee: ₹{r.doctor.consultationFeeInr}
+                        </p>
+                      )}
                     </div>
+                    {r.analysis.urgency !== "emergency" && (r.doctor.availableSlotsToday?.length ?? 0) > 0 && (
+                      <div className="space-y-1">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                          Available Slots Today ({r.doctor.shift ?? "morning"} shift):
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {r.doctor.availableSlotsToday!.map((slot) => (
+                            <Badge key={slot} variant="outline" className="font-mono text-[11px]">
+                              {slot}
+                            </Badge>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                     {r.analysis.urgency !== "emergency" ? (
                       <Link
                         href={`/patient/appointments?dept=${encodeURIComponent(
@@ -966,15 +1018,14 @@ export default function SymptomCheckPage() {
                       </Link>
                     ) : (
                       <p className="text-xs text-destructive font-semibold">
-                        Emergency condition: Please proceed directly to the Emergency Center.
+                        Emergency condition: Do not wait for a routine appointment — call 112 or proceed directly to the Emergency Center.
                       </p>
                     )}
                   </>
                 ) : (
                   <div className="space-y-2">
                     <p className="text-sm text-muted-foreground">
-                      No specialist is currently listed for{" "}
-                      <span className="font-semibold">{r.analysis.suggestedDepartment}</span> in this hospital&apos;s directory.
+                      No doctor in <span className="font-semibold">{r.recommendedSpecialty ?? r.analysis.suggestedSpecialty ?? r.analysis.suggestedDepartment}</span> is currently listed in this hospital&apos;s directory.
                     </p>
                     <p className="text-xs text-muted-foreground">
                       Please consult{" "}
