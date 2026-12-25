@@ -450,6 +450,95 @@ export default function SymptomCheckPage() {
         </CardContent>
       </Card>
 
+      {/* ══════════ INPUT FORM (Always visible) ══════════ */}
+      <Card className="mb-6">
+        <CardHeader className="pb-2">
+          <CardTitle className="flex items-center justify-between text-base">
+            <span>Describe your symptoms</span>
+            <span className="text-xs font-normal text-muted-foreground">
+              {editedAfter ? "edited by you" : inputMode === "voice" ? "from voice" : "typed"}
+            </span>
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <textarea
+            className="min-h-32 w-full rounded border border-border bg-card px-3.5 py-2.5 text-sm focus:outline-none focus:ring-1 focus:ring-primary placeholder:text-muted-foreground"
+            placeholder='Type or speak in any supported language, e.g. "I have headch, fever and body pain for 3 days" or "Muje 3 din se bukhar aur sar dard hai" or "Nange tale novu ide mattu jwara ide"'
+            value={text}
+            maxLength={2000}
+            onChange={(e) => {
+              setText(e.target.value);
+              setInputMode(e.target.value ? inputMode : "text");
+              setEditedAfter(true);
+              stopRecognition();
+            }}
+            aria-label="Describe your symptoms"
+          />
+
+          {/* mic & language controls */}
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              type="button"
+              variant={listening ? "destructive" : "outline"}
+              onClick={listening ? stopRecognition : startRecognition}
+              disabled={!supported}
+              aria-label={listening ? "Stop recording" : "Start recording"}
+            >
+              {listening ? <Square className="size-4" /> : <Mic className="size-4" />}
+              {listening ? "Stop" : "Speak symptoms"}
+            </Button>
+            {listening && (
+              <span className="flex items-center gap-2 text-sm text-destructive" role="status">
+                <span className="size-2 animate-pulse rounded-full bg-destructive" /> Listening… speak now
+              </span>
+            )}
+            <select
+              className="rounded border border-border bg-card px-2 py-1.5 text-xs"
+              value={lang}
+              onChange={(e) => setLang(e.target.value)}
+              aria-label="Preferred language"
+            >
+              {SPEECH_LANG_OPTIONS.map((opt) => (
+                <option key={opt.code} value={opt.code}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            {!supported && (
+              <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Keyboard className="size-3.5" /> Voice not supported here — typing works everywhere.
+              </span>
+            )}
+          </div>
+
+          {speechError && (
+            <p className="rounded border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning" role="alert">
+              {speechError}
+            </p>
+          )}
+
+          <div className="flex items-center justify-between pt-2 border-t">
+            <p className="text-xs text-muted-foreground">
+              {text.length}/2000 characters · supports 10 languages & mixed input
+            </p>
+            <div className="flex items-center gap-2">
+              {r && (
+                <Button type="button" variant="outline" onClick={reset} disabled={busy}>
+                  <RotateCcw className="size-4" /> Clear
+                </Button>
+              )}
+              <Button
+                onClick={() => runAssessment()}
+                disabled={busy || text.trim().length < 2}
+                className="font-semibold"
+              >
+                {busy ? "Evaluating clinical profile…" : r ? "Re-evaluate Symptoms" : "Evaluate Symptoms"}
+              </Button>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
       {/* ══════════ RESULTS VIEW ══════════ */}
       {r && (
         <div className="mb-8 space-y-6">
@@ -955,90 +1044,6 @@ export default function SymptomCheckPage() {
             </CardContent>
           </Card>
         </div>
-      )}
-
-      {/* ══════════ INPUT FORM ══════════ */}
-      {!r && (
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="flex items-center justify-between text-base">
-              <span>Describe your symptoms</span>
-              <span className="text-xs font-normal text-muted-foreground">
-                {editedAfter ? "edited by you" : inputMode === "voice" ? "from voice" : "typed"}
-              </span>
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <textarea
-              className="min-h-32 w-full rounded border border-border bg-card px-3.5 py-2.5 text-sm focus:outline-none focus:ring-1 focus:ring-primary placeholder:text-muted-foreground"
-              placeholder='Type or speak in any supported language, e.g. "I have headch, fever and body pain for 3 days" or "Muje 3 din se bukhar aur sar dard hai" or "Nange tale novu ide mattu jwara ide"'
-              value={text}
-              maxLength={2000}
-              onChange={(e) => {
-                setText(e.target.value);
-                setInputMode(e.target.value ? inputMode : "text");
-                setEditedAfter(true);
-                stopRecognition();
-              }}
-              aria-label="Describe your symptoms"
-            />
-
-            {/* mic & language controls */}
-            <div className="flex flex-wrap items-center gap-3">
-              <Button
-                type="button"
-                variant={listening ? "destructive" : "outline"}
-                onClick={listening ? stopRecognition : startRecognition}
-                disabled={!supported}
-                aria-label={listening ? "Stop recording" : "Start recording"}
-              >
-                {listening ? <Square className="size-4" /> : <Mic className="size-4" />}
-                {listening ? "Stop" : "Speak symptoms"}
-              </Button>
-              {listening && (
-                <span className="flex items-center gap-2 text-sm text-destructive" role="status">
-                  <span className="size-2 animate-pulse rounded-full bg-destructive" /> Listening… speak now
-                </span>
-              )}
-              <select
-                className="rounded border border-border bg-card px-2 py-1.5 text-xs"
-                value={lang}
-                onChange={(e) => setLang(e.target.value)}
-                aria-label="Preferred language"
-              >
-                {SPEECH_LANG_OPTIONS.map((opt) => (
-                  <option key={opt.code} value={opt.code}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-              {!supported && (
-                <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <Keyboard className="size-3.5" /> Voice not supported here — typing works everywhere.
-                </span>
-              )}
-            </div>
-
-            {speechError && (
-              <p className="rounded border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning" role="alert">
-                {speechError}
-              </p>
-            )}
-
-            <div className="flex items-center justify-between pt-2 border-t">
-              <p className="text-xs text-muted-foreground">
-                {text.length}/2000 characters · supports 10 languages & mixed input
-              </p>
-              <Button
-                onClick={() => runAssessment()}
-                disabled={busy || text.trim().length < 2}
-                className="font-semibold"
-              >
-                {busy ? "Evaluating clinical profile…" : "Evaluate Symptoms"}
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
       )}
 
       {/* past assessments from DB */}
